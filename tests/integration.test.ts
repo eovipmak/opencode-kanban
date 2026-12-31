@@ -10,7 +10,7 @@ const { registerHooks } = require("node:module");
 
 const ROOT = path.resolve(__dirname, "..");
 const INIT_PATH = path.join(ROOT, "plugin", "init.ts");
-const CORE_PATH = path.join(ROOT, "plugin", "lib", "core.ts");
+const CORE_PATH = path.join(ROOT, "plugin", "lib", "core.js");
 const EN = JSON.parse(fs.readFileSync(path.join(ROOT, "plugin", "locales", "en.json"), "utf8"));
 const VI = JSON.parse(fs.readFileSync(path.join(ROOT, "plugin", "locales", "vi.json"), "utf8"));
 const core = require(CORE_PATH);
@@ -56,21 +56,21 @@ function makeUiNode(type, args) {
 globalThis.__kanbanMakeNode = makeUiNode;
 
 const PLUGIN_STUB_SOURCE = `
-export default {
-  defineWindow(setup) {
-    globalThis.__kanbanSetup = setup;
-    return { setup };
-  },
-};
-`;
+  module.exports = {
+    defineWindow(setup) {
+      globalThis.__kanbanSetup = setup;
+      return { setup };
+    },
+  };
+  `;
 
 const UI_STUB_SOURCE = `
-export default new Proxy({}, {
-  get(_target, name) {
-    return (...args) => globalThis.__kanbanMakeNode(String(name), args);
-  },
-});
-`;
+  module.exports = new Proxy({}, {
+    get(_target, name) {
+      return (...args) => globalThis.__kanbanMakeNode(String(name), args);
+    },
+  });
+  `;
 
 // Tree helpers
 
@@ -921,13 +921,13 @@ function loadPluginSetup() {
           return nextResolve(specifier, context);
         },
         load(url, context, nextLoad) {
-          if (url === "kanban-stub:plugin") return { format: "module", source: PLUGIN_STUB_SOURCE, shortCircuit: true };
-          if (url === "kanban-stub:ui") return { format: "module", source: UI_STUB_SOURCE, shortCircuit: true };
+          if (url === "kanban-stub:plugin") return { format: "commonjs", source: PLUGIN_STUB_SOURCE, shortCircuit: true };
+          if (url === "kanban-stub:ui") return { format: "commonjs", source: UI_STUB_SOURCE, shortCircuit: true };
           return nextLoad(url, context);
         },
       });
       // Node warns MODULE_TYPELESS_PACKAGE_JSON because plugin/package.json has no "type" field;
-      // the real host loads init.ts as ESM, so the warning is expected noise here.
+      // the plugin entry is CommonJS (like the host's built-in plugins), so the warning is expected noise here.
       const originalEmitWarning = process.emitWarning;
       const isTypelessWarning = (value) => {
         if (typeof value === "string") return value.includes("MODULE_TYPELESS_PACKAGE_JSON");
@@ -944,10 +944,6 @@ function loadPluginSetup() {
         return originalEmitWarning.call(this, warning, ...rest);
       };
       try {
-        globalThis.require = (id) => {
-          if (id === "./lib/core") return core;
-          throw new Error(`unexpected require("${id}") in plugin/init.ts`);
-        };
         await import(pathToFileURL(INIT_PATH).href);
       } finally {
         // let the warning scheduled by emitWarning's nextTick pass through the filter

@@ -272,7 +272,7 @@ function collectTsFiles(dir) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) out.push(...collectTsFiles(full));
-    else if (entry.isFile() && entry.name.endsWith(".ts")) out.push(full);
+    else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) out.push(full);
   }
   return out.sort();
 }

@@ -4,12 +4,14 @@ All notable changes to the OpenCode Kanban plugin are documented here, newest fi
 
 ## [1.7.2] - 2027-01-01
 
-Tech-debt cleanup release: pure helpers move to `plugin/lib/core.ts`, duplicated state and logic are removed, async lifecycles are hardened, and lint, tests and CI are added. The plugin contract stays at `1.22`, and the runtime folder now ships `lib/` next to `init.ts`.
+Tech-debt cleanup release: pure helpers move to `plugin/lib/core.js`, duplicated state and logic are removed, async lifecycles are hardened, and lint, tests and CI are added. The plugin contract stays at `1.22`, and the runtime folder now ships `lib/` next to `init.ts`.
 
 ### Fixed
 
 - Choosing a project in the picker overlay now closes the modal (`chooseProject` sets `modal = ""`).
 - Opening the compose screen (new or edit task) clears any modal that is still open.
+- The plugin entry uses the CommonJS style of OpenCode's built-in GUI plugins (`require("@opencode/plugin")`, `require("@opencode/ui")`, `module.exports = plugin.defineWindow(...)`) and loads pure helpers from a plain JavaScript local module (`plugin/lib/core.js` via `require("./lib/core.js")`), so it does not depend on the host transpiling a TypeScript local module.
+- All editor versions (`titleEditor.Version()`, `promptEditor.Version()`, search editors) are included in the window memo version, as the host contract requires for text fields inside a memoized subtree.
 - Async work, toasts, badge updates, reconciliation and queue processing check a `disposed` guard so nothing touches the host after the plugin is torn down.
 - Host calls (`Dialog.Open`/`Close`/`IsOpen`, `Tabs.Open`) are wrapped in `try`/`catch`, so a host failure cannot break rendering or task actions.
 - Silent `catch` blocks now log through `console.warn`; only the intentional JSON parse catch in `errorText` stays silent (with an explanatory comment).
@@ -17,7 +19,7 @@ Tech-debt cleanup release: pure helpers move to `plugin/lib/core.ts`, duplicated
 
 ### Changed
 
-- Extracted pure helpers into `plugin/lib/core.ts` (a CommonJS local module loaded from `plugin/init.ts` via `require("./lib/core") as CoreLib`):
+- Extracted pure helpers into `plugin/lib/core.js` (a plain JavaScript CommonJS local module loaded from `plugin/init.ts` via `require("./lib/core.js") as CoreLib`):
   - paths: unified normalization with `canonicalPath`, `samePath`, `pathsOverlap`, `leafName`, `parseApiLocation`, used for picker matching, local project add and queue overlap (nested directories included; case-insensitive only for Windows-style paths);
   - text: `fold`, `initialOf`, `deriveTitle`, `previewText`;
   - models: `modelKeyOf`, `projectKeyOf`, `modelCacheKey`, `variantLabel`, `snapshotModel` (renamed from `stripModel`), `normalizeModels`;
@@ -32,7 +34,7 @@ Tech-debt cleanup release: pure helpers move to `plugin/lib/core.ts`, duplicated
 
 ### Added
 
-- `plugin/lib/core.ts`: dependency-free pure helper module shared by the runtime and the tests.
+- `plugin/lib/core.js`: dependency-free pure helper module shared by the runtime and the tests.
 - `scripts/lint.mjs`: dependency-free static lint covering forbidden markers, `@ts-ignore`/`@ts-expect-error`, empty catch blocks, `any` type annotations, hardcoded UI labels, locale JSON validity and key parity, and version sync across `package.json`, `plugin/package.json` and `plugin/plugin.toml`.
 - `tests/`: `node:test` suites using Node's native TypeScript type stripping (no build step), including a simulated host/server harness.
 - Root npm scripts `lint`, `test` and `verify` (`typecheck && lint && test`), plus `"engines": { "node": ">=22.18" }`.

@@ -1,5 +1,7 @@
-import plugin from "@opencode/plugin";
-import ui from "@opencode/ui";
+// CommonJS entry like OpenCode's built-in GUI plugins: local `require("./...")` calls need the
+// module-scope `require` that the host's plugin wrapper provides.
+const plugin = require("@opencode/plugin") as typeof import("@opencode/plugin");
+const ui = require("@opencode/ui") as typeof import("@opencode/ui");
 
 type TaskStatus = "todo" | "queued" | "doing" | "done" | "failed";
 type LaneId = "todo" | "queued" | "doing" | "done";
@@ -214,7 +216,7 @@ interface ApiSession {
   time?: { created?: number; updated?: number; busy?: number; idle?: number };
 }
 
-const core = require("./lib/core") as CoreLib;
+const core = require("./lib/core.js") as CoreLib;
 
 const DRAG_GROUP = "opencode-kanban-card";
 const DEFAULT_VARIANT_ID = "__default__";
@@ -295,7 +297,7 @@ function errorText<T>(res: ServerResponse<T>): string {
 
 // ------------------------------- plugin ------------------------------------
 
-export default plugin.defineWindow((ctx) => {
+module.exports = plugin.defineWindow((ctx) => {
   const {
     Server,
     Servers,
@@ -3919,6 +3921,15 @@ export default plugin.defineWindow((ctx) => {
       opts.surface,
       opts.directory,
       opts.server,
+      // Editors own text/selection/focus; the host only rebuilds a memoized subtree when its version changes.
+      [
+        titleEditor.Version(),
+        promptEditor.Version(),
+        searchEditor.Version(),
+        projectSearchEditor.Version(),
+        serverSearchEditor.Version(),
+        modelSearchEditor.Version(),
+      ].join(":"),
       liveKey.join(","),
     ].join("|");
 

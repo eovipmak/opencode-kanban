@@ -37,7 +37,7 @@ $required = @(
   "plugin.toml",
   "package.json",
   "init.ts",
-  "lib\core.ts",
+  "lib\core.js",
   "locales\en.json",
   "locales\vi.json"
 )

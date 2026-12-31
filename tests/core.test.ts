@@ -2,7 +2,7 @@
 const { describe, test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const core = require("../plugin/lib/core.ts");
+const core = require("../plugin/lib/core.js");
 
 const {
   isWindowsDrivePath,
