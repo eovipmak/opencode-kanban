@@ -1,189 +1,211 @@
 # OpenCode Kanban Plugin
 
-Plugin giao diện (GUI plugin) cho **OpenCode Desktop V2**: thêm **dialog Kanban cố định** (mở fullscreen trong cửa sổ OpenCode, không phải cửa sổ phụ di chuyển tự do) và một **khối Kanban gọn trên trang Home** để tạo và chạy task theo **project** (máy này hoặc server SSH khác), **model**, **effort (variant)** và **prompt**.
+A GUI plugin for **OpenCode Desktop V2**: it adds a **fixed Kanban dialog** (opens fullscreen inside the OpenCode window, not a free-floating secondary window) and a compact **Kanban card on the Home page** for creating and running tasks by **project** (this machine or another SSH server), **model**, **effort (variant)** and **prompt**.
 
 - Plugin id: `opencode-kanban`
-- Contract GUI: `1.22` (OpenCode Desktop 2.7.x)
-- Ngôn ngữ: TypeScript, chạy trực tiếp trong OpenCode Desktop (không cần build)
-- Giao diện đa ngôn ngữ theo locale của OpenCode qua `I18n` của host (`plugin/locales/en.json`, `plugin/locales/vi.json`)
-- Quyền yêu cầu: chỉ `server-write` (tạo session, gửi prompt, dừng session) — không còn capability `windows`
+- GUI contract: `1.22` (OpenCode Desktop 2.7.x)
+- Language: TypeScript, running directly inside OpenCode Desktop (no build step)
+- Localized UI following OpenCode's locale through the host `I18n` (`plugin/locales/en.json`, `plugin/locales/vi.json`; 191 keys per catalog, en/vi parity)
+- Required capability: `server-write` only (create sessions, send prompts, stop sessions) — the `windows` capability is no longer used
 
-## Giao diện theo đúng hệ thống thiết kế của OpenCode
+> Repository documentation and code comments are in English. `plugin/locales/vi.json` remains the Vietnamese UI locale (product localization).
 
-UI bám sát cách chính OpenCode Desktop bố trí giao diện (tham chiếu `packages/desktop/plugins/*`, `packages/desktop/apps/desktop/src/shell/view/home.rs` và bộ component `@opencode/ui`):
+## UI following OpenCode's design system
 
-- **Dialog host**: Kanban là `ctx.AddDialog` id `board`, `size: "fullscreen"`, mở bằng `Dialog.Open("board")` — host vẽ overlay + khung + phím `Esc`/bấm ra ngoài; đóng bằng nút `×` tự quản lý state (`closeBoard()`), `onDismiss` của host đồng bộ lại khi Esc/bấm ra ngoài.
-- **Chữ**: body 13/20 tracking `-0.04`; heading 13 medium lineHeight 16; tiêu đề 15 medium tracking `-0.13`; ghi chú 12/16; màu `text-strong` / `text-chrome` / `text-muted` / `text-faint`.
-- **Bề mặt**: thân dialog `bg-base`; cột Kanban `surface-1` bo góc 8; thẻ `bg-base` viền `border-weak` 0.5 bo góc 6.
-- **Đường kẻ**: dùng `ui.divider` của host với màu `border-base`.
-- **Nút**: `contrast` cho hành động chính (như “Tạo & chạy”), `neutral` cho nút phụ, `ghost` cho Huỷ, `ghost-muted` cho icon hành động trong hàng; kích thước chuẩn 28 / 24 / 20.
-- **Hàng chọn**: `hover: "surface-hover"`, `press: "surface-press"`, `hoverTransition: "instant"`, bo góc 6, cao 32–68 tuỳ nội dung.
-- **Thành phần host**: header dialog dùng `ui.dialogHeader`; letter tile dùng token avatar (`avatar-orange`…`avatar-purple`, `avatar-text`, `avatar-ring`), badge server dùng `ui.badge`, trạng thái server dùng `ui.serverIndicator` + `Servers.Health()`, danh sách model dài dùng `ui.virtualList`.
-- **Không dùng** tile màu accent, badge nhiều màu hay nền màu mạnh; trạng thái dùng chấm nhỏ 6px + chữ màu status.
+The UI closely follows how OpenCode Desktop lays out its own interface (references: `packages/desktop/plugins/*`, `packages/desktop/apps/desktop/src/shell/view/home.rs` and the `@opencode/ui` component set):
 
-### Dialog Kanban (fullscreen, cố định)
+- **Host dialog**: Kanban is a `ctx.AddDialog` with id `board`, `size: "fullscreen"`, opened via `Dialog.Open("board")` — the host draws the overlay, frame and `Esc`/click-outside handling; closing uses the plugin's own `×` button (`closeBoard()`), and the host's `onDismiss` resyncs state when the user presses Esc or clicks outside.
+- **Type**: body 13/20 tracking `-0.04`; heading 13 medium lineHeight 16; title 15 medium tracking `-0.13`; notes 12/16; colors `text-strong` / `text-chrome` / `text-muted` / `text-faint`.
+- **Surfaces**: dialog body `bg-base`; Kanban columns `surface-1` with radius 8; cards `bg-base` with a 0.5 `border-weak` border and radius 6.
+- **Dividers**: the host's `ui.divider` with color `border-base`.
+- **Buttons**: `contrast` for the primary action (such as "Create & run"), `neutral` for secondary buttons, `ghost` for Cancel, `ghost-muted` for inline row action icons; standard sizes 28 / 24 / 20.
+- **Selectable rows**: `hover: "surface-hover"`, `press: "surface-press"`, `hoverTransition: "instant"`, radius 6, height 32–68 depending on content.
+- **Host components**: the dialog header uses `ui.dialogHeader`; letter tiles use avatar tokens (`avatar-orange`…`avatar-purple`, `avatar-text`, `avatar-ring`), server badges use `ui.badge`, server status uses `ui.serverIndicator` + `Servers.Health()`, long model lists use `ui.virtualList`.
+- **Not used**: accent-colored tiles, multi-colored badges or strong colored backgrounds; status is shown with a small 6px dot plus status-colored text.
 
-- Mở bằng nút **Kanban** trên titlebar, command palette (`Kanban: Mở cửa sổ Kanban`, `Kanban: Tạo task mới`), slash `/kanban`, hoặc khối Kanban trên Home.
-- **Đầu dialog**: `ui.dialogHeader` tiêu đề **Kanban**, mô tả `N task · N đang chạy · N đang chờ` (bản địa hoá), nút `×` đóng (`board-close`).
-- **Thanh công cụ**: ô **Tìm task…** (icon kính lúp, nút Clear), nút lọc project (ghost, đổi sang neutral khi đang lọc), nút tải lại, nút **+ Tạo task** (contrast).
-- **Bảng 4 cột**: Cần làm → Đang chờ → Đang làm → Hoàn thành. Cột nền `surface-1`, đầu cột có chấm màu + tên + số đếm. Chỉ có **một** nút **+ Tạo task** ở thanh công cụ (không lặp lại nút `+` ở đầu cột hay nút “Tạo task đầu tiên” khi bảng rỗng).
-- **Card**: tiêu đề 13 medium, trích prompt 13 regular màu muted (2 dòng), dòng meta `project [· server] · model [· effort]` 12px màu faint (icon `server` khi task thuộc server khác), dòng trạng thái (loader + nhãn, chấm “Chờ project rảnh”, “Xong lúc HH:mm” qua `I18n.Date`, lỗi màu đỏ), hàng icon hành động `ghost-muted` 20px; nút **Chạy** dạng `neutral` nhỏ.
-- **Xác nhận xoá** ngay trên card (viền đỏ, nút Huỷ / Xoá).
-- **Thông báo**: dùng `Toast.Show` của host (info / success / error, icon + thời lượng); badge trên dock/taskbar dùng `App.SetBadge`; thông báo hệ thống dùng `Notifications.Notify` + `App.Announce`.
+### Kanban dialog (fullscreen, fixed)
 
-### Màn hình soạn task (trong dialog Kanban)
+- Opened from the **Kanban** button in the titlebar, the command palette (`Kanban: Open Kanban window`, `Kanban: Create new task`), the `/kanban` slash command, or the Kanban card on Home.
+- **Dialog header**: `ui.dialogHeader` with title **Kanban**, description `N tasks · N running · N queued` (localized), and an `×` close button (`board-close`).
+- **Toolbar**: **Search tasks…** field (magnifier icon, Clear button), project filter button (ghost, switching to neutral while filtering), reload button, **+ New task** button (contrast).
+- **Four-column board**: To do → Queued → In progress → Done. Columns use a `surface-1` background; the column header has a colored dot + name + count. There is only **one** **+ New task** button, in the toolbar (no repeated `+` at the top of columns and no "create first task" button when the board is empty).
+- **Card**: title 13 medium, prompt excerpt 13 regular in muted (2 lines), meta line `project [· server] · model [· effort]` 12px faint (with a `server` icon when the task belongs to a remote server), status line (loader + label, "Waiting for project to be free" dot, "Done at HH:mm" via `I18n.Date`, red error text), row of `ghost-muted` 20px action icons; **Run** as a small `neutral` button.
+- **Delete confirmation** inline on the card (red border, Cancel / Delete buttons).
+- **Notifications**: host `Toast.Show` (info / success / error, icon + duration); dock/taskbar badge via `App.SetBadge`; system notifications via `Notifications.Notify` + `App.Announce`.
 
-- Header: nút quay lại + tiêu đề 15 medium + mô tả 13 muted + nút `×` đóng dialog; hairline; footer cố định (hairline + gợi ý `Ctrl/Cmd + Enter` + Huỷ / Tạo task / Tạo & chạy).
-- Thân cuộn ở giữa, rộng tối đa 640px, padding 16, các khối cách 20:
-  - **Prompt**: ô nhiều dòng full-width (min 160 / max 300), `Ctrl/Cmd + Enter` để lưu.
-  - **Tiêu đề**: ô full-width, không bắt buộc.
-  - **Thực thi**: nhãn mục 13 regular muted + panel `bg-base` viền hairline gồm các dòng:
-    - **Project**: icon 16 + “Project” + tên project + đường dẫn (kèm tên server nếu là project từ SSH) + chevron.
-    - **Model**: icon 16 + “Model” + tên model + `provider · modelID` + chevron.
-    - **Effort**: icon 16 + thanh segmented full-width (`Mặc định` + các variant của model: None / Minimal / Low / Medium / High / XHigh / Max), ẩn nếu model không có variant.
-  - Lỗi hiển thị dạng dòng chữ đỏ 13 (không banner nền đỏ).
+### Task compose screen (inside the Kanban dialog)
 
-### Modal overlay trong dialog Kanban (chọn project / máy chủ / model)
+- Header: back button + 15 medium title + 13 muted description + `×` button that closes the dialog; hairline; fixed footer (hairline + `Ctrl/Cmd + Enter` hint + Cancel / Create task / Create & run).
+- Middle scroll area, max width 640px, padding 16, blocks spaced 20:
+  - **Prompt**: full-width multiline field (min 160 / max 300), `Ctrl/Cmd + Enter` to save.
+  - **Title**: full-width field, optional.
+  - **Execution**: section label 13 regular muted + `bg-base` panel with a hairline border containing these rows:
+    - **Project**: 16px icon + "Project" + project name + path (plus server name for SSH projects) + chevron.
+    - **Model**: 16px icon + "Model" + model name + `provider · modelID` + chevron.
+    - **Effort**: 16px icon + full-width segmented control (`Default` + the model's variants: None / Minimal / Low / Medium / High / XHigh / Max), hidden when the model has no variants.
+  - Errors are shown as a 13px red text line (no red background banner).
+- Opening the compose screen (new or edit task) clears any open picker modal.
 
-Các bộ chọn là **overlay nằm gọn trong dialog Kanban** (`modal-layer` pin kín 4 cạnh dialog, nền tối `#00000040`/`#00000080`, card bo góc 12 + shadow `overlay`): host chỉ cho một plugin dialog mở mỗi lúc nên không mở dialog thứ hai đè lên; màn nền vẫn render phía sau. Card dùng `ui.dialogHeader` (`hideClose: true`, tự vẽ nút back/`×`) và `ui.listbox` / `ui.virtualList`.
+### Modal overlays inside the Kanban dialog (project / server / model pickers)
 
-- **Chọn project**:
-  1. Header modal: tiêu đề “Chọn project” (hoặc “Lọc theo project”), bộ đếm `đang lọc/tổng`, nút `×` đóng.
-  2. Ô tìm kiếm (`Tìm project…`), lọc theo tên, đường dẫn hoặc tên server trên mọi server (hoặc trong server đang xem).
-  3. Dòng **+ Thêm project** trên cùng panel → mở modal **chọn máy chủ** (trong cùng dialog).
-  4. Danh sách project **phẳng**, mỗi dòng: letter tile 24px (token avatar của host) + tên project + [badge server bằng `ui.badge`] + đường dẫn + dấu ✓ nếu đang chọn.
-     - Sắp theo thời gian hoạt động gần nhất do chính server ghi nhận (`time.active` / `time.updated` của `/api/project`, tức `updatedAt`), mới nhất trước, rồi theo tên; gom từ mọi server, mỗi project một lần — không tự lưu danh sách “recent” riêng.
-     - Chế độ lọc có thêm dòng **Tất cả project** ở đầu danh sách.
-  5. Dòng **Dự án khác** ở cuối danh sách (khi không tìm kiếm) → mở modal **chọn máy chủ** ở chế độ xem project.
-- **Chọn máy chủ**: header có nút quay lại + `×`; ô tìm kiếm `Tìm máy chủ…`; panel danh sách nền `surface-1`:
-  - **Máy tính này** (server `local`) đứng đầu: icon `monitor` + `ui.serverIndicator` + tên máy + chữ phụ “Máy tính này”.
-  - Các server SSH trong `Servers.List()`: icon `terminal` + `ui.serverIndicator` (health từ `Servers.Health(key)`, khoá khi `auth`, spinner khi `starting`) + tên server (kèm trạng thái nếu chưa `ready`, hoặc “Lỗi tải project”) + chevron.
-  - Chế độ **thêm project** — tận dụng đúng luồng “Add project” của OpenCode:
-    - Server **máy này** (`isLocal`) ⇒ `Workspace.PickDirectoryAsync` (hộp thoại thư mục gốc của hệ điều hành) → `GET /api/location?location[directory]=…` → đọc lại `GET /api/project` → chọn project vừa thêm và tải model; **dialog Kanban vẫn mở**.
-    - Server khác (SSH, WSL, loopback khác) ⇒ đóng dialog Kanban và gọi **`Layout.OpenProject(serverKey, title)`** của host — mở đúng hộp thoại **“Open project” gốc của OpenCode** (tiêu đề Open project + tên server, ô đường dẫn, chip `root` / `/` / `workspaces` / `…`, breadcrumb, cây thư mục, chip project gần đây, Cancel / Select folder). Không tự vẽ bộ chọn thư mục, không gọi `/api/fs/list`.
-      - Khi người dùng chọn thư mục, host tự đăng ký project, chuyển server và mở draft tab “phiên mới” trong cửa sổ chính (side-effect cố định của `Layout.OpenProject`). Plugin phát hiện draft tab vừa mở/đổi qua `Tabs.List()`, `Tabs.Changed`, `App.RouteChanged`, `Servers.Changed`, **đóng ngay draft tab mới đó** (`Tabs.Close`) và **trả lại tab đang active trước đó** (`Tabs.Focus`) — nên không còn “phiên mới” nào tự mở và không bị khựng; sau đó đối chiếu thư mục draft với `/api/project` (kèm fallback project mới/`updatedAt` tăng) rồi **tự mở lại dialog Kanban ngay** ở màn soạn task / bộ lọc với project vừa chọn (kể cả khi thư mục đã có project sẵn, hoặc khi người dùng đang đứng sẵn ở một draft tab và host đổi draft đó).
-      - Nếu người dùng huỷ hộp thoại native, Kanban ở trạng thái đóng; mở lại Kanban bằng titlebar/Home sẽ xoá trạng thái chờ.
-  - Chế độ **xem project**: chọn server ⇒ quay lại modal project đã lọc còn project của server đó (có thanh ngữ cảnh đầu danh sách: icon server + tên + nút `×` “Hiện tất cả máy chủ”).
-- **Chọn model**: header “Chọn model” + bộ đếm; ô tìm kiếm + danh sách ảo hoá bằng `ui.virtualList` gom theo provider, mỗi model có letter tile 24px, tên model, model ID, dấu ✓; danh sách + variant lấy theo đúng server/project từ `/api/model` + `/api/model/default`, tên model/provider lấy từ `Models.Get()` của host.
-- Trạng thái đang tải / rỗng / lỗi + nút **Thử lại** (neutral nhỏ).
+The pickers are **overlays contained inside the Kanban dialog** (`modal-layer` pinned to all four dialog edges, dark backdrop `#00000040`/`#00000080`, radius 12 card + `overlay` shadow): the host allows only one plugin dialog open at a time, so a second stacked dialog is not possible; the underlying screen keeps rendering behind the overlay. The card uses `ui.dialogHeader` (`hideClose: true`, draws its own back/`×` buttons) and `ui.listbox` / `ui.virtualList`.
 
-### Khối Kanban trên trang Home
+- **Project picker**:
+  1. Modal header: title "Select project" (or "Filter by project"), counter `filtered/total`, `×` close button.
+  2. Search field (`Search projects…`), filtering by name, path or server name across all servers (or within the server currently in view).
+  3. **+ Add project** row at the top of the panel → opens the **server picker** modal (inside the same dialog).
+  4. Flat project list, each row: 24px letter tile (host avatar tokens) + project name + [server badge via `ui.badge`] + path + checkmark if selected.
+     - Sorted by most recent activity as recorded by the server itself (`time.active` / `time.updated` of `/api/project`, i.e. `updatedAt`), newest first, then by name; gathered from every server, each project once — the plugin does not keep its own "recent" list.
+     - Filter mode adds an **All projects** row at the top of the list.
+  5. **Other projects** row at the bottom of the list (when not searching) → opens the **server picker** modal in project-browse mode.
+  - Choosing a project (or applying a filter) closes the picker overlay (`chooseProject` clears `modal`) and returns to the compose screen / filtered board.
+- **Server picker**: header with back button + `×`; `Search servers…` field; list panel with a `surface-1` background:
+  - **This computer** (server `local`) first: `monitor` icon + `ui.serverIndicator` + machine name + secondary text "This computer".
+  - SSH servers from `Servers.List()`: `terminal` icon + `ui.serverIndicator` (health from `Servers.Health(key)`, locked when `auth`, spinner when `starting`) + server name (plus status when not `ready`, or "Could not load projects") + chevron.
+  - **Add project** mode — reuses OpenCode's own "Add project" flow:
+    - **This machine** (`isLocal`) ⇒ `Workspace.PickDirectoryAsync` (native OS folder dialog) → `GET /api/location?location[directory]=…` → re-read `GET /api/project` → select the newly added project and load its models; **the Kanban dialog stays open**.
+    - Other servers (SSH, WSL, other loopback) ⇒ close the Kanban dialog and call the host's **`Layout.OpenProject(serverKey, title)`** — opens OpenCode's native **"Open project" dialog** (Open project title + server name, path field, `root` / `/` / `workspaces` / `…` chips, breadcrumb, folder tree, recent-project chips, Cancel / Select folder). The plugin does not draw its own folder picker and never calls `/api/fs/list`.
+      - When the user picks a folder, the host registers the project, switches server and opens a "new session" draft tab in the main window (a fixed side effect of `Layout.OpenProject`). The plugin detects the draft tab that just opened/changed via `Tabs.List()`, `Tabs.Changed`, `App.RouteChanged`, `Servers.Changed`, **immediately closes that new draft tab** (`Tabs.Close`) and **restores the previously active tab** (`Tabs.Focus`) — so no "new session" tab stays open and the UI does not stutter; it then matches the draft directory against `/api/project` (with a fallback to a new project / increased `updatedAt`) and **reopens the Kanban dialog right away** on the compose screen / filter with the selected project (also when the folder already had a project, or when the user was already on a draft tab and the host changed that tab in place).
+      - If the user cancels the native dialog, Kanban stays closed; reopening Kanban from the titlebar/Home clears the pending state.
+  - **Browse projects** mode: choosing a server returns to the project modal filtered to that server's projects (with a context bar at the top of the list: server icon + name + `×` "Show all servers" button).
+- **Model picker**: header "Select model" + counter; search field + virtualized list via `ui.virtualList` grouped by provider, each model has a 24px letter tile, model name, model ID and checkmark; list and variants come from the exact server/project via `/api/model` + `/api/model/default`, model/provider names come from the host's `Models.Get()`.
+- Loading / empty / error states + a small `neutral` **Retry** button.
 
-- Nằm trong slot `home.main` (cột phiên làm việc của Home, rộng tối đa ~720px, ngay dưới ô tìm kiếm và trên danh sách session).
-- Hàng tiêu đề kiểu mục “Projects” của Home: chữ **Kanban** 13 medium muted + số task + “N đang chạy / N đang chờ”, bên phải là các icon `ghost-muted` (thu gọn/mở rộng bằng chevron, tải lại) và nút **+ Tạo task** `neutral` nhỏ — nút tạo task duy nhất trên Home.
-- Panel `surface-1` bo góc 8 viền hairline: tối đa 5 task, sắp theo Đang làm → Đang chờ → Cần làm → Lỗi → Hoàn thành; mỗi hàng cao 46px gồm glyph trạng thái, tiêu đề, dòng meta `project [· server] · model [· effort]`, nhãn trạng thái và 1 icon hành động nhanh (chạy / huỷ chờ / dừng / chạy lại); click hàng để mở session hoặc sửa task.
-- Hàng cuối “Mở bảng Kanban [· còn N task]” với chevron — mở dialog Kanban cố định.
-- Khi chưa có task: tiêu đề “Chưa có task nào” + mô tả (không thêm nút **Tạo task** trùng với hàng tiêu đề).
-- Bấm **Tạo task** / **Sửa** trên Home sẽ mở dialog Kanban ở màn hình soạn task.
+### Kanban card on the Home page
 
-### Điểm mở Kanban
+- Lives in the `home.main` slot (Home's session column, max width ~720px, right below the search box and above the session list).
+- Header row in the style of Home's "Projects" section: **Kanban** text 13 medium muted + task count + "N running / N queued"; on the right are `ghost-muted` icons (collapse/expand chevron, reload) and a small `neutral` **+ New task** button — the only create-task button on Home.
+- `surface-1` panel, radius 8, hairline border: up to 5 tasks, ordered In progress → Queued → To do → Failed → Done; each row is 46px tall with a status glyph, title, meta line `project [· server] · model [· effort]`, status label and 1 quick-action icon (run / cancel queue / stop / run again); click the row to open the session or edit the task.
+- Footer row "Open Kanban board [· N more tasks]" with a chevron — opens the fixed Kanban dialog.
+- When there are no tasks: "No tasks yet" title + description (no extra **New task** button duplicating the header row).
+- Clicking **New task** / **Edit** on Home opens the Kanban dialog on the compose screen.
 
-- Nút **Kanban** trên titlebar (pill có icon checklist; `pressed` khi dialog Kanban đang mở).
-- Command palette: `Kanban: Mở cửa sổ Kanban`, `Kanban: Tạo task mới`; slash `/kanban`.
-- Khối Kanban ngay trên trang **Home**.
+### Kanban entry points
 
-## Hàng chờ theo project (2 task cùng project)
+- **Kanban** button in the titlebar (pill with a checklist icon; `pressed` while the Kanban dialog is open).
+- Command palette: `Kanban: Open Kanban window`, `Kanban: Create new task` (command group `Kanban`); slash `/kanban`.
+- Kanban card right on the **Home** page.
 
-- Mỗi task khi chạy tạo **một session riêng** trong project; plugin khoá theo **cặp (server, project)** (so khớp đường dẫn sau chuẩn hoá, kể cả thư mục cha/con; chỉ không phân biệt hoa thường với đường dẫn kiểu Windows) để hai agent không sửa cùng thư mục cùng lúc. Hai server khác nhau có cùng đường dẫn (ví dụ `/srv/app` trên hai máy SSH) vẫn chạy song song bình thường.
-- Project đang bận → task thứ hai vào cột **Đang chờ** (chưa tạo session), xếp FIFO, tự chạy khi task trước xong / dừng / bị xoá.
-- Có nút **Huỷ xếp hàng** (hoặc kéo về Cần làm); kéo card vào **Đang chờ** để xếp hàng thủ công.
-- Project khác vẫn chạy song song.
-- Xoá task đang chạy sẽ gửi `interrupt` trước khi xoá; nếu task bị xoá ngay lúc đang tạo session thì session vừa tạo cũng được `interrupt`.
-- Server của task chưa sẵn sàng → task giữ nguyên trạng thái chờ và tự chạy lại khi server sẵn sàng (`Servers.Changed`).
+## Per-project queue (2 tasks in the same project)
 
-## Tính năng task
+- Each task creates **its own session** in the project when it runs; the plugin locks on the **(server, project)** pair (paths compared after normalization, including nested parent/child folders; case-insensitive only for Windows-style paths) so two agents never edit the same folder at the same time. Two different servers with the same path (for example `/srv/app` on two SSH machines) still run in parallel.
+- Busy project → the second task goes to the **Queued** column (no session created yet), FIFO order, and starts automatically when the previous task finishes / stops / is deleted.
+- There is a **Cancel queue** button (or drag the card back to To do); drag a card into **Queued** to queue it manually.
+- Other projects still run in parallel.
+- Deleting a running task sends `interrupt` before deleting; if the task is deleted while its session is being created, the freshly created session is interrupted too.
+- Task server not ready yet → the task stays queued and starts automatically when the server becomes ready (`Servers.Changed`).
 
-- **Đa máy chủ**: mỗi task lưu `server` (`ServerInfo.key`: `local` hoặc `ssh:<id>`…). Mọi lời gọi API của task (`/api/session`, `/api/session/{id}/prompt`, `/interrupt`, `/api/session/{id}`) đều truyền `options.server`; trạng thái sống đọc từ `Sessions.Get(sessionId, server)` + `Sessions.Changed`; mở session dùng `Tabs.Open({ server, sessionId })`; thông báo hệ thống kèm `server`; mở picker project tải `/api/project` của **mọi server đang `ready`** (kể cả SSH) qua `Servers.List()` + `Servers.Changed`.
-- **Chạy task**: `POST /api/session` với `{ title, model: { id, providerID, variant? }, location: { directory } }`, rồi `POST /api/session/{id}/prompt` (`delivery: "queue"`), gửi tới server của task; gắn nhãn session bằng `Sessions.SetOwner(..., { badge: "Kanban" })`.
-- **Effort**: lấy từ `variants` của model (`/api/model`), mặc định lấy `experimental.defaultVariant` nếu có; lưu vào task (`model.variant`), gửi kèm session, nhớ theo từng model (`prefs.lastVariantByModel`), hiện trên dòng meta của card.
-- **Theo dõi**: dùng `Sessions.Get()` + `Sessions.Changed` của host (không tự poll `/api/session/active`); chỉ gọi `GET /api/session/{id}` **một lần** khi session đã dừng để đọc `outcome` cuối, kèm vòng đối chiếu dự phòng thưa (5 giây) và fallback theo trạng thái `Session` nếu REST lỗi; tự chuyển Hoàn thành / Thất bại.
-- **Thao tác trên card**: Chạy / Chạy lại, Dừng (interrupt → về Cần làm), Mở session, Sửa, Xoá (xác nhận nội tuyến), Huỷ xếp hàng, kéo thả giữa các cột.
-- **Thông báo**: `Toast.Show` của host cho phản hồi ngắn; `Notifications.Notify` + `App.Announce` khi task hoàn thành / thất bại (bấm mở session đúng server); `App.SetBadge` hiện số task đang chạy + đang chờ trên dock/taskbar.
-- **Lưu trữ**: store `tasks` (task, có `server`) và `prefs` (`lastProjectID`, `lastProjectServer`, `lastModelByProject` theo khoá project `server + id`, `lastVariantByModel`), dùng chung giữa các cửa sổ. Task/prefs cũ chưa có server được coi là `local` (tương thích ngược).
+## Task features
 
-### Trạng thái task
+- **Multi-server**: each task stores `server` (`ServerInfo.key`: `local` or `ssh:<id>`…). Every task API call (`/api/session`, `/api/session/{id}/prompt`, `/interrupt`, `/api/session/{id}`) passes `options.server`; live state comes from `Sessions.Get(sessionId, server)` + `Sessions.Changed`; opening a session uses `Tabs.Open({ server, sessionId })`; system notifications include `server`; the project picker loads `/api/project` from **every `ready` server** (including SSH) via `Servers.List()` + `Servers.Changed`.
+- **Running a task**: `POST /api/session` with `{ title, model: { id, providerID, variant? }, location: { directory } }`, then `POST /api/session/{id}/prompt` (`delivery: "queue"`), sent to the task's server; the session is labeled via `Sessions.SetOwner(..., { badge: "Kanban" })`.
+- **Effort**: taken from the model's `variants` (`/api/model`), defaulting to `experimental.defaultVariant` when present; stored on the task (`model.variant`), sent with the session, remembered per model (`prefs.lastVariantByModel`), shown on the card meta line.
+- **Tracking**: uses the host's `Sessions.Get()` + `Sessions.Changed` (no polling of `/api/session/active`); only calls `GET /api/session/{id}` **once** after the session stops to read the final `outcome`, with a sparse fallback reconciliation loop (5 seconds) and a fallback to the `Session` state if the REST call fails; automatically moves tasks to Done / Failed.
+- **Card actions**: Run / Run again, Stop (interrupt → back to To do), Open session, Edit, Delete (inline confirmation), Cancel queue, drag and drop between columns.
+- **Notifications**: host `Toast.Show` for short feedback; `Notifications.Notify` + `App.Announce` when a task completes / fails (clicking opens the session on the right server); `App.SetBadge` shows the number of running + queued tasks on the dock/taskbar.
+- **Storage**: `tasks` store (tasks, with `server`) and `prefs` (`lastProjectID`, `lastProjectServer`, `lastModelByProject` keyed by project key `server + id`, `lastVariantByModel`), shared across windows. Old tasks/prefs without a server are treated as `local` (backwards compatible).
 
-| `status` | Cột hiển thị | Ý nghĩa |
+### Task statuses
+
+| `status` | Column shown | Meaning |
 |---|---|---|
-| `todo` | Cần làm | Chưa chạy hoặc đã bị dừng / huỷ chờ |
-| `queued` | Đang chờ | Đã xếp hàng chờ project rảnh, chưa tạo session |
-| `doing` | Đang làm | Đã tạo session và gửi prompt; đang theo dõi |
-| `done` | Hoàn thành | Session kết thúc với `outcome: succeeded` hoặc kéo thả thủ công |
-| `failed` | Hoàn thành (chữ đỏ) | Session lỗi / không khởi chạy / không gửi được prompt |
+| `todo` | To do | Not started, or stopped / un-queued |
+| `queued` | Queued | Queued waiting for the project to be free, no session yet |
+| `doing` | In progress | Session created and prompt sent; being tracked |
+| `done` | Done | Session ended with `outcome: succeeded`, or dragged manually |
+| `failed` | Done (red text) | Session failed / did not start / prompt could not be sent |
 
-## Cài đặt
+## Installation
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Script copy `plugin.toml`, `package.json`, `init.ts` và thư mục `locales/` vào `%USERPROFILE%\.config\opencode\plugins\opencode-kanban\`.
+The script copies the whole `plugin/` folder (`plugin.toml`, `package.json`, `init.ts`, `lib/core.ts`, `locales/` and anything else under `plugin/`) into `%USERPROFILE%\.config\opencode\plugins\opencode-kanban\`. It stages the copy and replaces the target folder wholesale, so files that no longer exist in the source (such as a stale `init.js`, or files removed from `lib/` or `locales/`) are deleted instead of lingering.
 
-Sau đó trong **OpenCode Desktop → Settings → Extensions → Plugins**: bật **Kanban** và đồng ý quyền `server-write` (đổi file sẽ hỏi xác nhận lại).
+Then in **OpenCode Desktop → Settings → Extensions → Plugins**: enable **Kanban** and approve the `server-write` capability (changing files will ask for confirmation again).
 
-Gỡ cài đặt: `.\install.ps1 -Uninstall`.
+Uninstall: `.\install.ps1 -Uninstall`.
 
-## Cấu trúc dự án
+## Project structure
 
 ```text
 opencode-kanban-plugin/
 ├── README.md
-├── package.json          # devDependencies cho typecheck
-├── tsconfig.json         # kế thừa @opencode/plugin/gui-experimental/tsconfig.json
-├── install.ps1           # cài / gỡ plugin vào ~/.config/opencode/plugins
-└── plugin/               # thư mục runtime được copy khi cài
-    ├── plugin.toml       # manifest GUI plugin (id, contract 1.22, capabilities, stores)
-    ├── package.json      # tên gói plugin: opencode-kanban
-    ├── init.ts           # toàn bộ logic + giao diện (ui.*, không dùng JSX)
-    └── locales/          # catalog I18n của host
-        ├── en.json       # tiếng Anh
-        └── vi.json       # tiếng Việt
+├── CHANGELOG.md            # release history, newest first
+├── .gitignore
+├── package.json            # dev scripts (typecheck, lint, test, verify, install-plugin) + devDependencies
+├── package-lock.json
+├── tsconfig.json           # extends @opencode/plugin/gui-experimental/tsconfig.json (extra strictness flags)
+├── install.ps1             # installs / uninstalls the whole plugin/ folder into ~/.config/opencode/plugins
+├── scripts/
+│   └── lint.mjs            # dependency-free static lint (markers, any, empty catch, i18n, versions)
+├── tests/                  # node:test suites + simulated host/server harness (run with native TS stripping)
+├── .github/
+│   └── workflows/
+│       └── ci.yml          # CI: npm ci + npm run verify on ubuntu-latest with Node 26
+└── plugin/                 # runtime folder copied as a whole by install.ps1
+    ├── plugin.toml         # GUI plugin manifest (id, contract 1.22, capabilities, stores)
+    ├── package.json        # plugin package name: opencode-kanban
+    ├── init.ts             # entry: plugin.defineWindow, logic + UI (ui.*, no JSX), host contributions
+    ├── lib/
+    │   └── core.ts         # pure helpers (paths, text, models, tasks) - CJS local module via require("./lib/core")
+    └── locales/            # host I18n catalogs (191 keys each, en/vi parity)
+        ├── en.json         # English UI
+        └── vi.json         # Vietnamese UI (product localization)
 ```
 
-## Kiến trúc
+## Architecture
 
-- **Một file window half** export `plugin.defineWindow(...)`, dùng `ui.*` và `ctx.services` (`Server`, `Servers`, `Sessions`, `Models`, `Store`, `Tabs`, `Notifications`, `Dialog`, `Layout`, `Workspace`, `System`, `Toast`, `I18n`, `App`).
-- **Đóng góp vào host**: `AddDialog` (id `board`, size `fullscreen`, `onDismiss`), `AddSlot` tại `home.main`, `AddTitlebarItem` (pill Kanban, `pressed` theo state dialog), 2 `AddCommand` (mở Kanban / tạo task mới). Không dùng `AddWindow`/`Windows` nữa.
-- **Dialog Kanban**: chỉ có 2 màn hình nền: bảng Kanban (header `ui.dialogHeader` + nút đóng + toolbar + 4 cột) và soạn/sửa task (back + tiêu đề + nút đóng + footer). Khi mở bộ chọn project / máy chủ / model, plugin vẽ **overlay modal trong chính dialog Kanban** (`buildModalOverlay` → `modal-layer` pin kín 4 cạnh + `project-modal` / `server-modal` / `model-modal`, `modal` state: `"" | "project" | "server" | "model"`). Màn nền vẫn render phía sau.
-- **Thêm project**: modal project → modal máy chủ. Server **máy này** gọi `Workspace.PickDirectoryAsync` rồi `GET /api/location?location[directory]=…` + đọc lại `/api/project` để chọn project thật (dialog vẫn mở). Server **từ xa** đóng dialog Kanban, gọi `Layout.OpenProject(serverKey, "Mở project")` để OpenCode tự mở hộp thoại **Open project** gốc (chọn thư mục → host đăng ký project + mở draft tab). Plugin bắt tín hiệu tab/server/route ngay khi host mở draft tab, **đóng draft tab mới + `Tabs.Focus` trả lại tab cũ** để không lộ “phiên mới” gây khựng, đối chiếu thư mục draft với `/api/project` rồi tự mở lại dialog Kanban và chọn project đó. Không còn bộ chọn thư mục tự vẽ, không gọi `/api/fs/list`, không còn `prefs.addedProjects`/`reconcileAddedProjects()`.
-- **Server API** (mọi request đều có `options.server`): `GET /api/project`, `GET /api/location` (đăng ký project local khi chọn thư mục), `GET /api/model?location[directory]=…`, `GET /api/model/default`, `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/{id}` (chỉ đọc `outcome` khi session đã dừng), `POST /api/session/{id}/interrupt`. Không còn gọi `/api/provider`, `/api/session/active` hay `/api/fs/list`.
-- **Host service/component đã tận dụng**: `Dialog` + `ui.dialogHeader` (dialog Kanban cố định + modal overlay), `Layout.OpenProject` (hộp thoại Open project gốc cho server từ xa), `Tabs.List/Open/Close/Focus/Changed` (nhận diện draft tab host tự mở sau khi chọn thư mục, đóng nó & trả lại tab cũ, mở session), `Models.Get/Changed` (tên model/provider, làm mới khi catalog đổi), `Sessions.Get/Changed` (trạng thái sống, `Sessions.SetOwner` gắn badge), `Servers.Health` + `ui.serverIndicator`, `Workspace.PickDirectoryAsync` (máy này), `ui.badge`, `ui.divider`, `ui.virtualList`, `Toast.Show` (thông báo ngắn), `Notifications.Notify` + `App.Announce` + `App.SetBadge`, `System.RandomId/Now` (id task, thời gian), `Server.EncodeUri` (encode tham số), `I18n.T/Date` + `locales/*.json` (chuỗi và giờ).
-- **Vì sao dùng `Layout.OpenProject` cho server từ xa**: đây là API host dùng đúng cho “Add project” — giao diện hộp thoại Open project do OpenCode vẽ (cố định trong cửa sổ chính, giống hệt ảnh chụp), không tự dựng lại cây thư mục/đường dẫn. API không trả callback/thư mục đã chọn và luôn tự mở draft tab + chuyển server, nên plugin dùng đúng draft tab đó để biết thư mục đã chọn, rồi đóng ngay draft tab mới + trả lại tab cũ trước khi mở lại Kanban.
-- **Danh sách server**: `Servers.List()` / `Servers.Changed` / `Servers.Health(key)`; chỉ gọi `/api/project` cho server `state === "ready"`; server chưa sẵn sàng hiện trạng thái trong modal chọn máy chủ và vẫn chọn được để xem project đã cache. Không cần capability `servers`.
-- **Cache**: project theo `server + id`; model theo `server + directory`; `Models.Changed` làm mới model của project đang soạn.
-- **Hàng chờ**: `hasBusyConflict` + `processQueues` (khoá theo `server + đường dẫn`, chỉ không phân biệt hoa thường với đường dẫn kiểu Windows; chạy khi store task đổi, khi server kết nối lại / đổi trạng thái, sau khi task kết thúc).
-- **i18n**: mọi chuỗi hiển thị đi qua `tr(key, args)` → `I18n.T`; catalog `plugin/locales/en.json` + `vi.json` (có plural `.one`/`.other` cho vài chuỗi đếm); `I18n.Changed` redraw + refresh titlebar.
-- **Lưu trữ**: host `Store` (`tasks`, `prefs`); `prefs` gồm `lastProjectID`, `lastProjectServer`, `lastModelByProject`, `lastVariantByModel`.
+- **Window half entry**: `plugin/init.ts` exports `plugin.defineWindow(...)`, uses `ui.*` and `ctx.services` (`Server`, `Servers`, `Sessions`, `Models`, `Store`, `Tabs`, `Notifications`, `Dialog`, `Layout`, `Workspace`, `System`, `Toast`, `I18n`, `App`). Pure helpers live in `plugin/lib/core.ts`, a dependency-free CommonJS local module loaded from `init.ts` with `const core = require("./lib/core") as CoreLib;` (hosts load local plugin modules relative to the entry file), so the runtime folder must include `lib/` next to `init.ts` — `install.ps1` copies the whole `plugin/` tree.
+- **Pure helpers (`plugin/lib/core.ts`)**: path normalization shared by picker matching, local project add and the queue lock (`canonicalPath`, `samePath`, `pathsOverlap`, `leafName`, `parseApiLocation`); text helpers (`fold`, `initialOf`, `deriveTitle`, `previewText`); model helpers (`modelKeyOf`, `projectKeyOf`, `modelCacheKey`, `variantLabel`, `snapshotModel` — renamed from `stripModel`, `normalizeModels`); task helpers (`hasBusyConflict`, `compareTasksInColumn`, `homeTaskOrder`). They are deterministic, have no host dependencies and are unit-tested directly in `tests/`.
+- **Host contributions**: `AddDialog` (id `board`, size `fullscreen`, `onDismiss`), `AddSlot` at `home.main`, `AddTitlebarItem` (Kanban pill, `pressed` follows dialog state), 2 `AddCommand` (open Kanban / create new task, command group `Kanban`; the open command also registers slash `/kanban`). `AddWindow`/`Windows` are no longer used.
+- **Kanban dialog**: only 2 base screens: the Kanban board (header `ui.dialogHeader` + close button + toolbar + 4 columns) and compose/edit task (back + title + close button + footer). When a project / server / model picker opens, the plugin draws a **modal overlay inside the Kanban dialog itself** (`buildModalOverlay` → `modal-layer` pinned to the 4 dialog edges + `project-modal` / `server-modal` / `model-modal`, `modal` state: `"" | "project" | "server" | "model"`). The base screen keeps rendering behind it. Choosing a project in the picker sets `modal = ""` (`chooseProject`), closing the overlay; opening compose (new or edit) also clears any open modal.
+- **Adding projects**: project modal → server modal. The **local** server calls `Workspace.PickDirectoryAsync`, then `GET /api/location?location[directory]=…` + re-reads `/api/project` to select the real project (the dialog stays open; the `folder.*` i18n keys are used for this local flow). **Remote** servers close the Kanban dialog and call `Layout.OpenProject(serverKey, "Open project")` so OpenCode opens its native **Open project** dialog (pick folder → host registers the project + opens a draft tab). The plugin catches the tab/server/route signal as soon as the host opens the draft tab, **closes the new draft tab + `Tabs.Focus` back to the previous tab** so no jarring "new session" appears, matches the draft directory against `/api/project`, and reopens the Kanban dialog with that project selected. No self-drawn folder picker, no `/api/fs/list` calls, no `prefs.addedProjects`/`reconcileAddedProjects()`.
+- **Server API** (every request carries `options.server`): `GET /api/project`, `GET /api/location` (registers a local project when a folder is picked), `GET /api/model?location[directory]=…`, `GET /api/model/default`, `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/{id}` (only reads `outcome` after the session stops), `POST /api/session/{id}/interrupt`. No calls to `/api/provider`, `/api/session/active` or `/api/fs/list`.
+- **Host services/components used**: `Dialog` + `ui.dialogHeader` (fixed Kanban dialog + modal overlay), `Layout.OpenProject` (native Open project dialog for remote servers), `Tabs.List/Open/Close/Focus/Changed` (detecting the draft tab the host opens after a folder pick, closing it and restoring the old tab, opening sessions), `Models.Get/Changed` (model/provider names, refreshed when the catalog changes), `Sessions.Get/Changed` (live state, `Sessions.SetOwner` badge), `Servers.Health` + `ui.serverIndicator`, `Workspace.PickDirectoryAsync` (this machine), `ui.badge`, `ui.divider`, `ui.virtualList`, `Toast.Show` (short notices), `Notifications.Notify` + `App.Announce` + `App.SetBadge`, `System.RandomId/Now` (task ids, timestamps), `Server.EncodeUri` (parameter encoding), `I18n.T/Date` + `locales/*.json` (strings and times). Host calls that can fail (`Dialog.Open`/`Close`/`IsOpen`, `Tabs.Open`, etc.) are wrapped in `try`/`catch` and log through `console.warn`.
+- **Why `Layout.OpenProject` for remote servers**: it is the API the host itself uses for "Add project" — the Open project dialog is drawn by OpenCode (fixed in the main window, identical to the real UI) instead of rebuilding the folder tree/path bar. The API returns no callback/selected folder and always opens a draft tab + switches server, so the plugin uses that draft tab to learn the chosen directory, then closes the new draft tab and restores the old tab before reopening Kanban.
+- **Server list**: `Servers.List()` / `Servers.Changed` / `Servers.Health(key)`; `/api/project` is only requested for servers with `state === "ready"`; servers that are not ready show their state in the server picker and can still be selected to view cached projects. The `servers` capability is not needed.
+- **Cache and loading**: projects keyed by `server + id`; models keyed by `server + directory`; `Models.Changed` refreshes the models of the project being composed. When `force` is false, in-flight loads are coalesced per cache key through `projectsPromises` / `modelsPromises` (a second caller awaits the same promise, and a loaded cache entry returns immediately); `force = true` always starts a fresh request, and generation counters (`projectLoadGeneration` / `modelLoadGeneration`) make sure late responses from older requests never overwrite newer state.
+- **Queue**: `core.hasBusyConflict` + `pathsOverlap` (lock on `server + path`, nested directories included, case-insensitive only for Windows-style paths; re-evaluated on task store changes, server reconnect/state changes, and after a task ends). `queueTask` is the single transition into the Queued column (used both for automatic queueing on a busy project and for dragging a card into Queued); `compareTasksInColumn` and `homeTaskOrder` share the ordering rules.
+- **State and lifecycle**: a single `bump()` signal (`changed.Fire()` / `changed.Version()`) replaces the old `catalogVersion`/`formVersion` counters; `ctx.Disposing` sets `disposed = true`, and async work, toasts, badge updates, reconciliation and queue processing check the flag so nothing touches the host after teardown. The Home context (`homeDirectory`/`homeServer`) is captured in the Home slot's render callback instead of being mutated inside `renderKanban`. Magic timings live in named constants at the top of `init.ts`. Task quick actions are shared by the Home rows and board cards via `quickTaskAction`.
+- **i18n**: every visible string goes through `tr(key, args)` → `I18n.T`, except the brand name "Kanban" and the command group "Kanban"; the catalogs `plugin/locales/en.json` + `vi.json` have 191 keys each with en↔vi parity (including plural `.one`/`.other` forms for a few count strings, the compose labels `compose.promptLabel`, `compose.projectLabel`, `compose.modelLabel`, `compose.effortLabel`, and `server.localSearchExtra`); `I18n.Changed` triggers a redraw + titlebar refresh.
+- **Storage**: host `Store` (`tasks`, `prefs`); `prefs` holds `lastProjectID`, `lastProjectServer`, `lastModelByProject`, `lastVariantByModel`.
 
-## Phát triển
+## Development
+
+Requires Node `>= 22.18` (the project is developed on Node 26): tests run TypeScript files directly via Node's native type stripping with the built-in `node:test` runner — no build step and no extra dependencies.
 
 ```powershell
 npm install
 npm run typecheck
+npm run lint
+npm test
+npm run verify         # typecheck + lint + test
 npm run install-plugin
 ```
 
-### Ghi chú kỹ thuật
+- `npm run typecheck` — `tsc --noEmit -p tsconfig.json` over `plugin/**/*.ts`.
+- `npm run lint` — `node scripts/lint.mjs`: dependency-free static lint over `plugin/**/*.ts` and the catalogs; flags TODO/FIXME/HACK/XXX markers in comments, `debugger`, `console.log`, `@ts-ignore`/`@ts-expect-error`, empty `catch` blocks without a comment, `any` type annotations, hardcoded compose labels in `init.ts`, invalid JSON or key mismatches between `en.json` and `vi.json`, and version drift between `package.json`, `plugin/package.json` and `plugin/plugin.toml`.
+- `npm test` — `node --test tests`: suites under `tests/*.test.ts`, including unit tests for `plugin/lib/core.ts` and a simulated host/server harness that loads the plugin.
+- `npm run verify` — runs typecheck, lint and tests in sequence (the same command CI runs).
+- **CI** — `.github/workflows/ci.yml` runs `npm ci` and `npm run verify` on `ubuntu-latest` with Node 26 for every push and pull request.
 
-- `@opencode/plugin@2.7.0` và `@opencode/ui` do OpenCode Desktop cung cấp lúc chạy; plugin không cần bundle và không có dependency runtime.
-- Dialog Kanban đăng ký bằng `ctx.AddDialog({ id: "board", size: "fullscreen", radius: 12, render, onDismiss })`; `title` truyền vào host chỉ là accessible name (trong hai locale đều là “Kanban”) — phần tiêu đề hiển thị do plugin vẽ bằng `ui.dialogHeader`. Vì Esc/bấm ra ngoài đi qua `onDismiss` còn `Dialog.Close()` không gọi `onDismiss`, nút đóng được vẽ riêng (`hideClose: true` + `iconButton` gọi `closeBoard()`) để state `boardOpen` và pill titlebar luôn đồng bộ.
-- `ui.field` mặc định rộng 280px; các ô cần full-width phải truyền `w: "full"` (đã áp dụng cho Prompt, Tiêu đề, ô tìm kiếm picker).
-- `Layout.OpenProject` chỉ chạy ở window half và không đòi capability riêng; quyền `server-write` là để tạo session/prompt/interrupt. Sau khi gọi `Layout.OpenProject`, Kanban đóng lại (vì `plugin.dialog` nằm trên overlay `dialog.remote_picker` của host); khi native dialog chọn xong, host đăng ký project + chuyển server + mở draft tab mới. Plugin chụp danh sách tab (`id`, `kind`, `server`, `directory`, `active`) trước khi mở, rồi ngay trong handler `Tabs.Changed`/`App.RouteChanged`/`Servers.Changed` dò draft tab mới (hoặc draft tab cũ vừa đổi server/thư mục): nếu là tab mới thì `Tabs.Close(id)` + `Tabs.Focus(tabActiveTrướcĐó)`, lưu `directory` của draft làm thư mục đã chọn và gọi `checkPendingPick()` **ngay** (không chờ timer) để khớp `/api/project` và mở lại Kanban; nếu chưa khớp thì thử lại nhanh (0.1s + 0.06s × lần, tối đa 12 lần ≈ 6 giây). Nếu không thấy draft tab mới (phòng khi tín hiệu lệch), fallback đối chiếu project mới/`updatedAt` tăng.
-- Danh sách model dùng `ui.virtualList` (chỉ dựng dòng đang thấy) bên trong `ui.listbox`; `rowKey` ổn định theo key model/nhóm provider.
-- `Toast.Show` thay banner thông báo tự vẽ; `Notifications.Notify` + `App.Announce` cho thông báo hệ thống/trợ năng; `App.SetBadge` cho badge dock/taskbar.
-- Chuỗi giao diện nằm trong `plugin/locales/en.json` và `vi.json` (catalog `locales/<lang>.json` của host); `install.ps1` copy cả thư mục `locales/`. `I18n.Date(ts, "time")` định dạng giờ “Xong lúc …”.
-- `install.ps1` chỉ dùng ký tự ASCII để Windows PowerShell 5.1 đọc được không cần BOM.
-- Home slot `home.main` nằm trong cột phiên làm việc của Home (tối đa ~720px) giữa ô tìm kiếm và danh sách session, nên khối Home được thiết kế dạng danh sách gọn thay vì bảng 4 cột.
+### Technical notes
 
-## Trạng thái
+- `@opencode/plugin@2.7.0` and `@opencode/ui` are provided by OpenCode Desktop at runtime; the plugin needs no bundle and has no runtime dependencies.
+- The Kanban dialog is registered with `ctx.AddDialog({ id: "board", size: "fullscreen", radius: 12, render, onDismiss })`; the `title` passed to the host is only the accessible name ("Kanban" in both locales) — the visible header is drawn by the plugin with `ui.dialogHeader`. Because Esc/click-outside go through `onDismiss` while `Dialog.Close()` does not call `onDismiss`, the close button is drawn by the plugin (`hideClose: true` + `iconButton` calling `closeBoard()`) so `boardOpen` and the titlebar pill always stay in sync.
+- `ui.field` defaults to 280px wide; fields that need full width must pass `w: "full"` (already applied to Prompt, Title and the picker search fields).
+- `Layout.OpenProject` only runs in the window half and needs no extra capability; `server-write` is for creating sessions/prompts/interrupts. After calling `Layout.OpenProject`, Kanban closes (because `plugin.dialog` sits above the host's `dialog.remote_picker` overlay); when the native dialog finishes, the host registers the project, switches server and opens a new draft tab. The plugin snapshots the tab list (`id`, `kind`, `server`, `directory`, `active`) before opening, then in the `Tabs.Changed`/`App.RouteChanged`/`Servers.Changed` handlers looks for the new draft tab (or an existing draft tab that just changed server/directory): if it is a new tab it calls `Tabs.Close(id)` + `Tabs.Focus(previousActiveTab)`, stores the draft's `directory` as the chosen folder and calls `checkPendingPick()` **immediately** (no timer wait) to match `/api/project` and reopen Kanban; if there is no match yet it retries quickly (0.1s + 0.06s × attempt, up to 12 attempts ≈ 6 seconds). If no new draft tab is seen (in case signals arrive out of order), it falls back to matching a new project / increased `updatedAt`.
+- The model list uses `ui.virtualList` (only builds visible rows) inside `ui.listbox`; `rowKey` is stable per model/provider-group key.
+- `Toast.Show` replaces the old hand-drawn banner; `Notifications.Notify` + `App.Announce` handle system/accessibility notifications; `App.SetBadge` drives the dock/taskbar badge.
+- UI strings live in `plugin/locales/en.json` and `vi.json` (the host's `locales/<lang>.json` catalogs); `install.ps1` copies the whole `plugin/` folder including `locales/` and `lib/`. `I18n.Date(ts, "time")` formats the "Done at …" time. `vi.json` is the Vietnamese UI locale; repository docs and code comments are English.
+- `install.ps1` uses ASCII only so Windows PowerShell 5.1 reads it correctly without a BOM. It validates the source tree, stages a copy of `plugin/`, swaps it into place (keeping a backup for rollback), and removes stale files from previous installs.
+- The Home slot `home.main` sits in Home's session column (max ~720px) between the search box and the session list, so the Home card is designed as a compact list instead of a four-column board.
+- `tsconfig.json` extends `@opencode/plugin/gui-experimental/tsconfig.json` and enables `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch` and `noImplicitReturns`.
 
-- Phiên bản: `1.7.1` (2027-01-01) — xử lý side-effect của `Layout.OpenProject`: khi chọn thư mục trên server SSH, host tự mở draft tab “phiên mới” + chuyển server; plugin phát hiện ngay draft tab mới qua `Tabs.List()`/`Tabs.Changed`, **đóng draft tab đó** (`Tabs.Close`), **trả lại tab active trước đó** (`Tabs.Focus`) và **mở lại Kanban ngay** (bỏ độ trễ 0.4 giây, đọc `/api/project` ngay khi có draft tab; retry nhanh tối đa ~6 giây), nên không còn “phiên mới” tự mở và không bị khựng. Nếu người dùng đang đứng sẵn ở một draft tab, host đổi draft đó (không tạo tab mới) — plugin không đóng draft của người dùng mà vẫn nhận đúng thư mục để chọn project.
-- Phiên bản trước: `1.7.0` (2026-12-31) — chuyển Kanban từ cửa sổ phụ (`AddWindow` + capability `windows`) sang **dialog host cố định** (`AddDialog` size `fullscreen`, `onDismiss`, nút đóng đồng bộ state); header bảng dùng `ui.dialogHeader`, pill titlebar phản ánh trạng thái dialog. Thêm project trên server từ xa dùng hộp thoại **Open project gốc của OpenCode** (`Layout.OpenProject`, có path/chip/breadcrumb/cây thư mục) thay cho bộ chọn thư mục tự vẽ; bỏ toàn bộ code bộ chọn thư mục tự vẽ (`/api/fs/list`, path helpers, key `folder.*` không dùng).
-- Phiên bản trước nữa: `1.6.0` (2026-12-31) — dùng built-in OpenCode thay phần tự dựng: `Sessions.Get/Changed` (bỏ poll `/api/session/active`), `Models.Get` + `Models.Changed` (bỏ `/api/provider`), `System.RandomId/Now`, `Server.EncodeUri`, `I18n.T/Date` + `locales/en.json` + `locales/vi.json`, `Toast.Show` (bỏ banner tự vẽ), `App.SetBadge` + `App.Announce`, `ui.dialogHeader`, `ui.badge`, `ui.divider`, `ui.serverIndicator` + `Servers.Health`, token avatar, `ui.virtualList`, `Menu.OpenAsync`; bỏ `prefs.recentProjects`, `prefs.addedProjects` + `reconcileAddedProjects()`; sửa so khớp đường dẫn chỉ không phân biệt hoa thường với đường dẫn kiểu Windows.
-- Phiên bản trước nữa: `1.5.0` (2026-12-31) — thêm project theo đúng cách OpenCode: server **máy này** dùng `Workspace.PickDirectoryAsync`; server **từ xa** dùng modal bám sát `remote_picker` (đã thay ở 1.7.0 bằng `Layout.OpenProject`).
-- `1.4.0` (2026-12-31) — bỏ nút tạo task trùng lặp; chọn project đa máy chủ bằng modal overlay; thêm project thủ công bằng `prefs.addedProjects` (đã bỏ ở 1.6.0).
-- `1.3.1` (2026-12-31) — thiết kế lại toàn bộ UI theo hệ thống thiết kế OpenCode Desktop.
-- v1.3.1 đã kiểm tra trực tiếp trong OpenCode Desktop 2.7.0 (bật plugin, mở Kanban thật): cửa sổ board rỗng, màn hình soạn task, chọn project (tìm kiếm), chọn model (tìm kiếm + nhóm provider), đổi effort, tạo & chạy task bằng model free, xác nhận xoá nội tuyến, khối Kanban trên Home.
-- v1.5.0 / v1.6.0 đã kiểm tra bằng `npm run typecheck`, kiểm tra catalog i18n và harness mô phỏng host + server.
-- v1.7.0 đã kiểm tra bằng `npm run typecheck`, kiểm tra catalog i18n (186 key mỗi file, placeholder khớp args) và harness mô phỏng host + server: `AddDialog` fullscreen (không còn `AddWindow`), nút đóng/Esc đồng bộ pill titlebar, `Layout.OpenProject` cho SSH, tự mở lại compose/filter đúng project vừa chọn, local add qua `Workspace.PickDirectoryAsync`, session qua `Sessions`, `Models.Get`, `ui.virtualList`, toast, badge, i18n en↔vi, case-sensitivity Linux/Windows.
-- v1.7.1 đã kiểm tra bằng `npm run typecheck` và harness mô phỏng host + server (23/23 kiểm tra đạt): draft tab host tự mở được đóng ngay trong cùng nhịp `Tabs.Changed`, tab active trước đó được `Tabs.Focus` trả lại, Kanban mở lại ngay không chờ timer; draft tab có sẵn của người dùng bị host đổi thì không bị đóng nhưng vẫn nhận đúng thư mục; huỷ native dialog rồi mở lại bằng titlebar xoá pending; local add, session lifecycle, hàng chờ case-sensitive và không còn gọi `/api/provider`, `/api/session/active`, `/api/fs/list`.
+## Status
+
+- Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.ts` (loaded via `require("./lib/core")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`), `CHANGELOG.md` and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
+- Verified with `npm run verify` (typecheck + lint + tests: unit tests for `plugin/lib/core.ts` and the simulated host/server harness).
+- Full version history (1.7.1, 1.7.0, 1.6.0, 1.5.0, 1.4.0, 1.3.1) is in [`CHANGELOG.md`](CHANGELOG.md).

@@ -1,15 +1,6 @@
 import plugin from "@opencode/plugin";
 import ui from "@opencode/ui";
 
-// ---------------------------------------------------------------------------
-// Kanban cho OpenCode Desktop
-// - Dialog Kanban cố định trong cửa sổ OpenCode (host Dialog, size fullscreen)
-// - Thẻ Kanban trên trang Home (slot home.main)
-// - Task gồm: prompt, tiêu đề, project, model, effort (variant của model)
-// - Chạy task = tạo session trong project đã chọn với model + effort rồi gửi prompt
-// - Mỗi project chỉ chạy một task tại một thời điểm; task khác xếp hàng "Đang chờ"
-// ---------------------------------------------------------------------------
-
 type TaskStatus = "todo" | "queued" | "doing" | "done" | "failed";
 type LaneId = "todo" | "queued" | "doing" | "done";
 type FormMode = "new" | "edit";
@@ -19,7 +10,41 @@ type PickerFor = "form" | "filter";
 type ServerPickerMode = "add" | "browse";
 type ModalId = "" | "project" | "server" | "model";
 type NoticeKind = "info" | "success" | "error";
-type Translate = (key: string, args?: Record<string, any>) => string;
+type TranslateArgs = Record<string, string | number>;
+type Translate = (key: string, args?: TranslateArgs) => string;
+interface CoreLib {
+  canonicalPath(input: string): string;
+  pathRoot(input: string): string;
+  samePath(a: string, b: string): boolean;
+  pathsOverlap(a: string, b: string): boolean;
+  leafName(path: string): string;
+  parseApiLocation(raw: unknown): { location: string; projectDirectory: string; project?: ApiLocationProject };
+  fold(text: string): string;
+  initialOf(text: string): string;
+  deriveTitle(prompt: string, fallback?: string): string;
+  previewText(prompt: string): string;
+  modelKeyOf(providerID: string, modelID: string): string;
+  projectKeyOf(server: string, id: string): string;
+  modelCacheKey(server: string, directory: string): string;
+  variantLabel(id: string | undefined, fallback?: string): string;
+  snapshotModel(model: TaskModel, variant: string): TaskModel;
+  normalizeModels(
+    raw: ApiModel[],
+    infoOf: (providerID: string, modelID: string) => ModelInfo,
+    t: Translate,
+  ): ModelOption[];
+  hasBusyConflict(
+    tasks: KanbanTask[],
+    starting: { has(id: string): boolean },
+    taskID: string,
+    serverKey: string,
+    directory: string,
+    serverOf: (task: KanbanTask) => string,
+  ): boolean;
+  compareTasksInColumn(lane: LaneId, a: KanbanTask, b: KanbanTask): number;
+  homeTaskOrder(tasks: KanbanTask[]): KanbanTask[];
+}
+
 
 interface VariantOption {
   id: string;
@@ -32,7 +57,7 @@ interface TaskModel {
   modelID: string;
   name: string;
   providerName: string;
-  /** Effort/variant id của model; rỗng = mặc định của model. */
+  /** Empty = model default. */
   variant?: string;
   variantName?: string;
 }
@@ -48,7 +73,7 @@ interface KanbanTask {
   title: string;
   prompt: string;
   projectID: string;
-  /** Server key (ServerInfo.key). Task cũ chưa lưu trường này được coi là "local". */
+  /** Server key (ServerInfo.key). Legacy tasks without this field are treated as "local". */
   server?: string;
   projectName: string;
   directory: string;
@@ -61,7 +86,7 @@ interface KanbanTask {
   queuedAt?: number;
   createdAt: number;
   updatedAt: number;
-  /** Đã từng thấy session ở trạng thái running (tránh chốt "xong" quá sớm). */
+  /** Whether the session has ever been seen running (prevents marking it "done" too early). */
   seenRunning?: boolean;
   lastActiveAt?: number;
 }
@@ -74,9 +99,7 @@ interface Prefs {
 }
 
 interface ProjectItem {
-  /** Server key (ServerInfo.key): "local" hoặc "ssh:<id>"... */
   server: string;
-  /** Khoá duy nhất toàn cục: `${server}\n${id}`. */
   key: string;
   id: string;
   name: string;
@@ -120,7 +143,6 @@ interface ColumnDef {
 interface RenderOpts {
   surface: Surface;
   directory: string;
-  /** Server key của Home (chỉ có ở surface "home"). */
   server: string;
 }
 
@@ -132,19 +154,18 @@ interface TabSnapshot {
   active: boolean;
 }
 
-/** Lần thêm project trên server từ xa qua hộp thoại "Open project" gốc của OpenCode. */
 interface PendingProjectPick {
   server: string;
   forWhat: PickerFor;
-  /** id -> updatedAt của các project đã biết trước khi mở hộp thoại (null nếu chưa tải xong). */
+  /** id -> updatedAt baseline before opening the dialog (null if not loaded yet); used to spot the newly added project. */
   before: Record<string, number> | null;
-  /** Ảnh chụp tab trước khi mở hộp thoại, để nhận ra draft tab host tự mở khi chọn thư mục. */
+  /** Tab snapshot before opening the dialog, to detect the draft tab the host opens when a folder is picked. */
   beforeTabs: TabSnapshot[];
-  /** Tab đang active trước khi mở hộp thoại (để trả lại sau khi đóng draft tab host tự mở). */
+  /** Active tab before opening the dialog (restored after closing the draft tab the host opens). */
   prevActiveTab: string;
-  /** Thư mục của draft tab vừa phát hiện (đúng thư mục người dùng chọn). */
+  /** Directory of the newly detected draft tab (the exact folder the user picked). */
   draftDir: string;
-  /** Id draft tab đã xử lý (đóng nếu là tab mới) — tránh xử lý lặp. */
+  /** Id of the draft tab already handled (closed if new) — avoids handling it twice. */
   draftId: string;
   checks: number;
   token: number;
@@ -193,15 +214,46 @@ interface ApiSession {
   time?: { created?: number; updated?: number; busy?: number; idle?: number };
 }
 
+const core = require("./lib/core") as CoreLib;
+
 const DRAG_GROUP = "opencode-kanban-card";
 const DEFAULT_VARIANT_ID = "__default__";
 const LOCAL_SERVER = "local";
+// Timing constants (seconds unless the name says MS). Kept in one place so retries/timeouts stay in sync.
+const SESSION_START_GRACE_MS = 15_000;
+const PICK_RETRY_LIMIT = 12;
+const PICK_TIMEOUT_MS = 120_000;
+const PICK_SIGNAL_DELAY_S = 0.12;
+const PICK_RETRY_BASE_DELAY_S = 0.1;
+const PICK_RETRY_STEP_DELAY_S = 0.06;
+const RECONCILE_AFTER_CHANGE_DELAY_S = 1.2;
+const RECONCILE_SOON_DELAY_S = 0.8;
+const RECONCILE_NEXT_DELAY_S = 0.4;
+const RECONCILE_SAFETY_DELAY_S = 5;
 const DEFAULT_PREFS: Prefs = {
   lastProjectID: "",
   lastProjectServer: LOCAL_SERVER,
   lastModelByProject: {},
   lastVariantByModel: {},
 };
+
+const {
+  canonicalPath,
+  samePath,
+  pathsOverlap,
+  leafName,
+  parseApiLocation,
+  fold,
+  initialOf,
+  deriveTitle,
+  previewText,
+  modelKeyOf,
+  projectKeyOf,
+  modelCacheKey,
+  variantLabel,
+  snapshotModel,
+  normalizeModels,
+} = core;
 
 function columnDefs(t: Translate): ColumnDef[] {
   return [
@@ -210,30 +262,6 @@ function columnDefs(t: Translate): ColumnDef[] {
     { id: "doing", title: t("column.doing"), dot: "status-warning", emptyIcon: "status-active", emptyText: t("column.doing.empty") },
     { id: "done", title: t("column.done"), dot: "status-success", emptyIcon: "circle-check", emptyText: t("column.done.empty") },
   ];
-}
-
-const VARIANT_LABELS: Record<string, string> = {
-  none: "None",
-  minimal: "Minimal",
-  low: "Low",
-  medium: "Medium",
-  high: "High",
-  xhigh: "XHigh",
-  max: "Max",
-};
-
-// ------------------------------- helpers -----------------------------------
-
-function modelKeyOf(providerID: string, modelID: string): string {
-  return `${providerID}::${modelID}`;
-}
-
-function projectKeyOf(server: string, id: string): string {
-  return `${server}\n${id}`;
-}
-
-function modelCacheKey(server: string, directory: string): string {
-  return `${server}\n${directory}`;
 }
 
 function serverStateLabel(state: ServerState, health: ServerHealth | undefined, t: Translate): string {
@@ -248,169 +276,7 @@ function serverStateLabel(state: ServerState, health: ServerHealth | undefined, 
   return "";
 }
 
-// --- Chuẩn hoá đường dẫn khi thêm project local (theo cách OpenCode Desktop) -----------------
-// Nguồn: packages/desktop/features/projects/src/remote_picker/paths.rs (canonical path).
-// Bộ chọn thư mục trên server từ xa do chính OpenCode lo (`Layout.OpenProject`).
-
-function isWindowsDrivePath(path: string): boolean {
-  return path.length >= 2 && /^[a-zA-Z]:/.test(path);
-}
-
-function isWindowsStylePath(path: string, home = ""): boolean {
-  return (
-    isWindowsDrivePath(path) ||
-    isWindowsDrivePath(home) ||
-    path.startsWith("//") ||
-    path.includes("\\")
-  );
-}
-
-/** Forward slash, gộp các dấu "/" liên tiếp (giữ cặp "//" đầu UNC); drive trần "C:" thành "C:/". */
-function normalizePickerPath(input: string): string {
-  const value = (input || "").replace(/\\/g, "/");
-  const collapse = (s: string): string => {
-    let out = "";
-    for (const ch of s) {
-      if (!(ch === "/" && out.endsWith("/"))) out += ch;
-    }
-    return out;
-  };
-  let out = value.startsWith("//") && !value.startsWith("///") ? `//${collapse(value.slice(2))}` : collapse(value);
-  if (/^[a-zA-Z]:$/.test(out)) out += "/";
-  return out;
-}
-
-/** Gốc đường dẫn: "//server/share", "/", "C:/" hoặc "" (tương đối). */
-function pickerRoot(input: string): string {
-  const value = normalizePickerPath(input);
-  if (value.startsWith("//")) {
-    const parts = value.slice(2).split("/");
-    return parts[0] && parts[1] ? `//${parts[0]}/${parts[1]}` : "//";
-  }
-  if (value.startsWith("/")) return "/";
-  if (/^[a-zA-Z]:\//.test(value)) return value.slice(0, 3);
-  return "";
-}
-
-/** canonicalPickerPath: forward slash, bỏ "." và gộp "..". */
-function canonicalPickerPath(input: string): string {
-  const value = normalizePickerPath(input);
-  if (!value) return "";
-  const root = pickerRoot(value);
-  const out: string[] = [];
-  for (const part of value.slice(root.length).split("/")) {
-    if (!part || part === ".") continue;
-    if (part === "..") out.pop();
-    else out.push(part);
-  }
-  if (!out.length) return root;
-  const prefix = root ? (root.endsWith("/") ? root : `${root}/`) : "";
-  return prefix + out.join("/");
-}
-
-/** So sánh đường dẫn kiểu OpenCode: Windows không phân biệt hoa thường. */
-function samePickerPath(a: string, b: string): boolean {
-  const x = canonicalPickerPath(a);
-  const y = canonicalPickerPath(b);
-  if (x === y) return true;
-  if (!isWindowsStylePath(x) && !isWindowsStylePath(y)) return false;
-  return x.toLowerCase() === y.toLowerCase();
-}
-
-/** Đọc phản hồi GET /api/location (chấp nhận cả dạng phẳng lẫn bọc trong `data`). */
-function parseApiLocation(raw: ApiLocation | undefined): {
-  location: string;
-  projectDirectory: string;
-  project?: ApiLocationProject;
-} {
-  let root: ApiLocation | undefined = raw;
-  if (root && root.data && typeof root.data === "object" && !root.directory && !root.project) {
-    root = root.data;
-  }
-  const location = typeof root?.directory === "string" ? root.directory.trim() : "";
-  const project = root?.project && typeof root.project === "object" ? root.project : undefined;
-  const projectDirectory =
-    (typeof project?.directory === "string" && project.directory.trim()) ||
-    (typeof project?.canonical === "string" && project.canonical.trim()) ||
-    "";
-  return { location, projectDirectory, project };
-}
-
-function variantLabel(id: string | undefined, fallback = "Default"): string {
-  if (!id) return fallback;
-  return VARIANT_LABELS[id] ?? id.charAt(0).toUpperCase() + id.slice(1);
-}
-
-function stripModel(model: TaskModel, variant: string): TaskModel {
-  const clean = variant || "";
-  return {
-    key: model.key,
-    providerID: model.providerID,
-    modelID: model.modelID,
-    name: model.name,
-    providerName: model.providerName,
-    variant: clean,
-    variantName: clean ? variantLabel(clean) : undefined,
-  };
-}
-
-function pathsOverlap(a: string, b: string): boolean {
-  const x = normPath(a);
-  const y = normPath(b);
-  if (!x || !y) return false;
-  return x === y || x.startsWith(`${y}/`) || y.startsWith(`${x}/`);
-}
-
-function leafName(path: string): string {
-  const parts = path.split(/[\\/]+/).filter((part) => part.length > 0);
-  const last = parts.length ? parts[parts.length - 1] : "";
-  if (!last || /^[a-zA-Z]:$/.test(last)) return "";
-  return last;
-}
-
-/** Chuẩn hoá để so khớp đường dẫn: chỉ không phân biệt hoa thường với đường dẫn kiểu Windows. */
-function normPath(path: string): string {
-  const clean = (path || "").replace(/\\/g, "/").replace(/\/+$/, "");
-  return isWindowsStylePath(path || "") ? clean.toLowerCase() : clean;
-}
-
-function samePath(a: string, b: string): boolean {
-  const x = normPath(a);
-  const y = normPath(b);
-  return !!x && x === y;
-}
-
-function deriveTitle(prompt: string, fallback = "Task"): string {
-  const firstLine =
-    prompt
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .find((line) => line.length > 0) ?? fallback;
-  return firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
-}
-
-function previewText(prompt: string): string {
-  const flat = prompt.replace(/\s+/g, " ").trim();
-  return flat.length > 240 ? `${flat.slice(0, 237)}...` : flat;
-}
-
-function fold(text: string): string {
-  let out = (text || "").replace(/[đĐ]/g, "d");
-  try {
-    out = out.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  } catch {
-    // Môi trường không hỗ trợ normalize: so khớp không dấu cơ bản.
-  }
-  return out.toLowerCase();
-}
-
-function initialOf(text: string): string {
-  const trimmed = (text || "").trim();
-  if (!trimmed) return "?";
-  return Array.from(trimmed)[0].toUpperCase();
-}
-
-function errorText(res: ServerResponse<any>): string {
+function errorText<T>(res: ServerResponse<T>): string {
   if (res.error) return res.error;
   const raw = (res.text ?? "").trim();
   if (raw) {
@@ -420,56 +286,11 @@ function errorText(res: ServerResponse<any>): string {
       if (detail) return typeof detail === "string" ? detail : JSON.stringify(detail);
       if (parsed?.data?.error) return String(parsed.data.error);
     } catch {
-      // body không phải JSON
+      // Non-JSON body: fall through and use the raw text.
     }
     return raw.length > 240 ? `${raw.slice(0, 237)}...` : raw;
   }
   return `HTTP ${res.status}`;
-}
-
-function normalizeModels(
-  raw: ApiModel[],
-  infoOf: (providerID: string, modelID: string) => ModelInfo,
-  t: Translate,
-): ModelOption[] {
-  const seen = new Set<string>();
-  const out: ModelOption[] = [];
-  const defaultLabel = t("variant.default");
-  for (const m of raw) {
-    if (!m || typeof m.providerID !== "string" || m.enabled === false) continue;
-    if (m.type && m.type !== "chat") continue;
-    const modelID =
-      typeof m.modelID === "string" && m.modelID ? m.modelID : typeof m.id === "string" ? m.id : "";
-    if (!modelID) continue;
-    const key = modelKeyOf(m.providerID, modelID);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    // Tên model/provider lấy từ catalog của host (Models.Get); API server chỉ bổ sung tên dự phòng.
-    const info = infoOf(m.providerID, modelID) ?? {};
-    const providerName = (info.providerName && info.providerName.trim()) || m.providerID;
-    const name = (m.name && m.name.trim()) || (info.modelName && info.modelName.trim()) || modelID;
-    const variants: VariantOption[] = [];
-    const seenVariant = new Set<string>();
-    for (const v of Array.isArray(m.variants) ? m.variants : []) {
-      if (!v || typeof v.id !== "string" || !v.id || seenVariant.has(v.id)) continue;
-      seenVariant.add(v.id);
-      variants.push({ id: v.id, label: variantLabel(v.id, defaultLabel) });
-    }
-    const dv = m.experimental?.defaultVariant;
-    const defaultVariant = dv && seenVariant.has(dv) ? dv : "";
-    out.push({
-      key,
-      providerID: m.providerID,
-      modelID,
-      name,
-      providerName,
-      label: `${name} — ${providerName}`,
-      variants,
-      defaultVariant,
-    });
-  }
-  out.sort((a, b) => `${a.name} ${a.providerName}`.localeCompare(`${b.name} ${b.providerName}`));
-  return out;
 }
 
 // ------------------------------- plugin ------------------------------------
@@ -510,26 +331,26 @@ export default plugin.defineWindow((ctx) => {
     serversSig: "",
     projects: [] as ProjectItem[],
     projectsByServer: {} as Record<string, ProjectsState>,
-    /** Project của task cũ không còn trong danh sách server (chỉ dùng để hiển thị/sửa task). */
+    /** Legacy task projects no longer in the server list (only used to display/edit the task). */
     orphans: {} as Record<string, ProjectItem>,
     modelsByKey: {} as Record<string, ModelsState>,
   };
   const modelsPromises: Record<string, Promise<ModelsState> | undefined> = {};
-  let catalogVersion = 0;
+  const projectsPromises: Record<string, Promise<ProjectsState> | undefined> = {};
+  /** Latest request generation per cache key: stale responses arriving late don't overwrite newer state. */
+  const modelLoadGeneration: Record<string, number> = {};
+  const projectLoadGeneration: Record<string, number> = {};
 
   const form = {
     mode: "new" as FormMode,
     taskID: "",
-    /** Khoá project đã chọn (server + id). */
     projectKey: "",
     modelKey: "",
-    /** Effort/variant đã chọn cho model; rỗng = mặc định. */
     variant: "",
     saving: false,
     error: "",
     attempt: 0,
   };
-  let formVersion = 0;
 
   let screen: Screen = "board";
   let pickerFor: PickerFor = "form";
@@ -542,32 +363,22 @@ export default plugin.defineWindow((ctx) => {
   let modelQuery = "";
   let pendingDelete = "";
   let homeCollapsed = false;
+  /** Last Home directory/server, updated during slot render; renderKanban must not mutate it. */
   let homeDirectory = "";
   let homeServer = "";
-  let boardDirectory = "";
   let modal: ModalId = "";
-  /** Dialog Kanban (host Dialog) đang mở trong cửa sổ này. */
   let boardOpen = false;
   let titlebar: Contribution | null = null;
-  /** Đang chờ người dùng chọn thư mục trong hộp thoại "Open project" gốc của OpenCode. */
   let pendingPick: PendingProjectPick | null = null;
   let queueBusy = false;
   let reconcileTimer: TaskHandle | null = null;
   let reconciling = false;
   let reconcileAgain = false;
+  let disposed = false;
   const starting = new Set<string>();
 
-  function bumpCatalog() {
-    catalogVersion++;
-    changed.Fire();
-  }
-
-  function bumpForm() {
-    formVersion++;
-    changed.Fire();
-  }
-
   function bump() {
+    if (disposed) return;
     changed.Fire();
   }
 
@@ -624,8 +435,8 @@ export default plugin.defineWindow((ctx) => {
 
   // ----------------------------- toast -------------------------------------
 
-  /** Thông báo ngắn bằng Toast của host (thay banner tự vẽ). */
   function notify(kind: NoticeKind, title: string, description = "") {
+    if (disposed) return;
     try {
       const variant: ToastVariant = kind === "error" ? "error" : kind === "success" ? "success" : "default";
       Toast.Show({
@@ -636,27 +447,37 @@ export default plugin.defineWindow((ctx) => {
         icon: kind === "error" ? "circle-exclamation" : kind === "success" ? "circle-check" : "info",
       });
     } catch (err) {
-      console.warn("[kanban] không hiển thị được toast", err);
+      console.warn("[kanban] failed to show toast", err);
     }
   }
 
-  /** Badge trên dock/taskbar theo số task đang chạy + đang chờ (App.SetBadge của host). */
   function syncBadge() {
+    if (disposed) return;
     try {
       const count = getTasks().filter((t) => t.status === "doing" || t.status === "queued").length;
       App.SetBadge(count > 0 ? count : 0);
     } catch (err) {
-      console.warn("[kanban] không đặt được badge", err);
+      console.warn("[kanban] failed to set badge", err);
     }
   }
 
   // ----------------------------- board dialog ------------------------------
 
   function refreshTitlebar() {
+    if (disposed) return;
     try {
       titlebar?.Refresh();
-    } catch {
-      // bỏ qua
+    } catch (err) {
+      console.warn("[kanban] failed to refresh titlebar", err);
+    }
+  }
+
+  function dialogIsOpen(id: string): boolean {
+    try {
+      return Dialog.IsOpen(id);
+    } catch (err) {
+      console.warn("[kanban] failed to read dialog state", err);
+      return false;
     }
   }
 
@@ -670,31 +491,40 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function openBoard() {
+    if (disposed) return;
     clearPendingPick();
-    if (!(boardOpen && Dialog.IsOpen("board"))) {
+    if (!(boardOpen && dialogIsOpen("board"))) {
       modal = "";
       pendingDelete = "";
     }
     boardOpen = true;
-    Dialog.Open("board");
-    changed.Fire();
+    try {
+      Dialog.Open("board");
+    } catch (err) {
+      console.warn("[kanban] failed to open Kanban dialog", err);
+    }
+    bump();
     refreshTitlebar();
   }
 
   function closeBoard() {
     boardOpen = false;
     resetBoardUi();
-    Dialog.Close();
-    changed.Fire();
+    try {
+      Dialog.Close();
+    } catch (err) {
+      console.warn("[kanban] failed to close Kanban dialog", err);
+    }
+    bump();
     refreshTitlebar();
   }
 
-  /** Host đóng dialog (Esc / bấm ra ngoài): đồng bộ lại state. */
+  /** Host dismissed the dialog (Esc / click outside): resync tracked state. */
   function onBoardDismissed() {
     if (!boardOpen) return;
     boardOpen = false;
     resetBoardUi();
-    changed.Fire();
+    bump();
     refreshTitlebar();
   }
 
@@ -708,7 +538,7 @@ export default plugin.defineWindow((ctx) => {
     openComposeEdit(taskID);
   }
 
-  // --------------- thêm project trên server từ xa (native OpenCode) ---------
+  // --------------- add project on a remote server (native OpenCode) ---------
 
   function clearPendingPick() {
     if (!pendingPick) return;
@@ -731,7 +561,6 @@ export default plugin.defineWindow((ctx) => {
   function finishPendingPick(pending: PendingProjectPick, picked: ProjectItem) {
     if (pending.timer) task.cancel(pending.timer);
     pendingPick = null;
-    // Mở lại Kanban (dialog cố định) và chọn project vừa thêm.
     pickerFor = pending.forWhat;
     openBoard();
     if (pending.forWhat === "filter") {
@@ -752,25 +581,19 @@ export default plugin.defineWindow((ctx) => {
         directory: tab.directory ?? "",
         active: !!tab.active,
       }));
-    } catch {
+    } catch (err) {
+      console.warn("[kanban] failed to read tab list", err);
       return [];
     }
   }
 
   /**
-   * OpenProject (host) sau khi chọn thư mục luôn tự mở một draft tab "phiên mới" + chuyển
-   * server (side-effect của host, plugin không chặn được bên trong). Hàm này phát hiện draft
-   * tab mới (hoặc draft tab hiện có vừa bị đổi server/thư mục), đóng ngay draft tab mới và trả
-   * lại tab đang active trước đó để không lộ "phiên mới" gây khựng.
+   * Host quirk: after a folder is picked, OpenProject opens a "new session" draft tab and switches
+   * servers (an unblockable side effect). Detect that draft tab, close it, and restore the prior tab.
    */
   function absorbPickDraft(pending: PendingProjectPick): boolean {
     if (pending.draftId) return true;
-    let tabs: TabSnapshot[];
-    try {
-      tabs = snapshotTabs();
-    } catch {
-      return false;
-    }
+    const tabs = snapshotTabs();
     const before = new Map(pending.beforeTabs.map((tab) => [tab.id, tab]));
     for (const tab of tabs) {
       if (tab.kind !== "draft" || !tab.directory) continue;
@@ -783,14 +606,14 @@ export default plugin.defineWindow((ctx) => {
       if (isNew) {
         try {
           Tabs.Close(tab.id);
-        } catch {
-          // bỏ qua
+        } catch (err) {
+          console.warn("[kanban] failed to close host draft tab", err);
         }
         if (pending.prevActiveTab && pending.prevActiveTab !== tab.id) {
           try {
             Tabs.Focus(pending.prevActiveTab);
-          } catch {
-            // bỏ qua
+          } catch (err) {
+            console.warn("[kanban] failed to restore previously active tab", err);
           }
         }
       }
@@ -799,7 +622,7 @@ export default plugin.defineWindow((ctx) => {
     return false;
   }
 
-  /** Có tín hiệu tab/server/route đổi: xử lý draft tab host vừa mở ngay lập tức (không chờ). */
+  /** Tab/server/route change signal: check for the host draft tab immediately instead of waiting for the retry timer. */
   function handlePickSignal() {
     const pending = pendingPick;
     if (!pending || pending.draftId) return;
@@ -815,14 +638,14 @@ export default plugin.defineWindow((ctx) => {
       });
       return;
     }
-    // Chưa thấy draft tab mới (tín hiệu có thể tới lệch thứ tự): thử lại ngắn.
-    if (!pending.timer) schedulePendingPickCheck(0.12);
+    // No new draft tab yet (signals may arrive out of order): retry briefly.
+    if (!pending.timer) schedulePendingPickCheck(PICK_SIGNAL_DELAY_S);
   }
 
   async function checkPendingPick() {
     const pending = pendingPick;
     if (!pending) return;
-    if (pending.checks >= 12 || System.Now() - pending.startedAt > 120000) {
+    if (pending.checks >= PICK_RETRY_LIMIT || System.Now() - pending.startedAt > PICK_TIMEOUT_MS) {
       clearPendingPick();
       return;
     }
@@ -830,17 +653,17 @@ export default plugin.defineWindow((ctx) => {
     absorbPickDraft(pending);
     const state = await fetchServerProjects(pending.server);
     if (pendingPick !== pending) return;
-    // 1) Khớp project theo thư mục của draft tab vừa mở (đúng cả khi thư mục đã có project).
+    // 1) Prefer matching by the draft tab's directory (works even if the directory already had a project).
     if (pending.draftDir) {
       const byDir = state.projects.find(
-        (p) => p.server === pending.server && samePickerPath(p.path, pending.draftDir),
+        (p) => p.server === pending.server && samePath(p.path, pending.draftDir),
       );
       if (byDir) {
         finishPendingPick(pending, byDir);
         return;
       }
     }
-    // 2) Khớp theo project mới / vừa được cập nhật trong `/api/project`.
+    // 2) Fallback: newly added / updated project in `/api/project`.
     if (pending.before) {
       const changedProjects = state.projects.filter(
         (p) => pending.before![p.id] === undefined || p.updatedAt > pending.before![p.id],
@@ -851,14 +674,14 @@ export default plugin.defineWindow((ctx) => {
         return;
       }
     }
-    if (pendingPick === pending) schedulePendingPickCheck(0.1 + 0.06 * pending.checks);
+    if (pendingPick === pending) {
+      schedulePendingPickCheck(PICK_RETRY_BASE_DELAY_S + PICK_RETRY_STEP_DELAY_S * pending.checks);
+    }
   }
 
   /**
-   * Server từ xa: dùng hộp thoại "Open project" gốc của OpenCode (`Layout.OpenProject`) —
-   * đúng giao diện Add project của host — thay cho bộ chọn thư mục tự vẽ. Dialog Kanban tạm
-   * đóng để hộp thoại native hiện cố định trong cửa sổ chính; khi chọn xong, project mới xuất
-   * hiện trong `/api/project` và Kanban tự mở lại ở màn soạn task với project đó.
+   * Remote servers use OpenCode's native "Open project" dialog (`Layout.OpenProject`) instead of a
+   * custom picker; the Kanban dialog must close for it to show fixed in the main window.
    */
   function startNativeProjectPick(serverKey: string) {
     const state = catalog.projectsByServer[serverKey];
@@ -892,7 +715,7 @@ export default plugin.defineWindow((ctx) => {
       notify("error", tr("toast.addProject.failed"), String(err));
       return;
     }
-    // Nếu danh sách project của server chưa tải xong, chụp mốc so sánh trong lúc người dùng chọn.
+    // If the server's project list isn't loaded yet, take the comparison baseline while the user picks.
     if (before === null) {
       task.spawn(async () => {
         const loaded = await fetchServerProjects(serverKey);
@@ -912,7 +735,7 @@ export default plugin.defineWindow((ctx) => {
     try {
       raw = Servers.List() ?? [];
     } catch (err) {
-      console.warn("[kanban] không đọc được danh sách máy chủ", err);
+      console.warn("[kanban] failed to read server list", err);
     }
     const out: ServerItem[] = [];
     const seen = new Set<string>();
@@ -923,7 +746,8 @@ export default plugin.defineWindow((ctx) => {
       let health: ServerHealth | undefined;
       try {
         health = Servers.Health(s.key) ?? undefined;
-      } catch {
+      } catch (err) {
+        console.warn("[kanban] failed to read server health", s.key, err);
         health = undefined;
       }
       out.push({
@@ -940,7 +764,8 @@ export default plugin.defineWindow((ctx) => {
       let health: ServerHealth | undefined;
       try {
         health = Servers.Health(LOCAL_SERVER) ?? undefined;
-      } catch {
+      } catch (err) {
+        console.warn("[kanban] failed to read local server health", err);
         health = undefined;
       }
       out.unshift({
@@ -981,7 +806,6 @@ export default plugin.defineWindow((ctx) => {
     catalog.projects = list;
   }
 
-  /** Đọc lại danh sách server; trả về true nếu danh sách hoặc trạng thái server đổi. */
   function syncServers(): boolean {
     const prev = new Map(catalog.servers.map((s) => [s.key, s.state]));
     const next = readServers();
@@ -999,7 +823,6 @@ export default plugin.defineWindow((ctx) => {
     }
     if (projectServerScope && !alive.has(projectServerScope)) projectServerScope = "";
     rebuildProjects();
-    catalogVersion++;
     return true;
   }
 
@@ -1019,7 +842,7 @@ export default plugin.defineWindow((ctx) => {
     return catalog.projects.find((p) => p.key === key) ?? catalog.orphans[key];
   }
 
-  /** Server của task; task cũ chưa lưu server thì đoán theo project trùng ID + đường dẫn, mặc định "local". */
+  /** Legacy tasks lack server: infer from a project with matching ID + path, defaulting to "local". */
   function taskServer(item: KanbanTask): string {
     if (item.server) return item.server;
     const match = catalog.projects.find((p) => p.id === item.projectID && samePath(p.path, item.directory));
@@ -1038,7 +861,6 @@ export default plugin.defineWindow((ctx) => {
     return "";
   }
 
-  /** Sắp project theo hoạt động gần nhất do server ghi nhận (`time.active`/`time.updated`), rồi theo tên. */
   function compareProjectsByUpdated(a: ProjectItem, b: ProjectItem): number {
     const diff = (b.updatedAt || 0) - (a.updatedAt || 0);
     if (diff !== 0) return diff;
@@ -1053,52 +875,65 @@ export default plugin.defineWindow((ctx) => {
     return tr("error.projects.loadFrom", { server: server.name, detail });
   }
 
-  async function fetchServerProjects(serverKey: string): Promise<ProjectsState> {
+  /** force=false reuses cache/in-flight request; force=true refetches and uses generation numbers to drop stale responses. */
+  function fetchServerProjects(serverKey: string, force = true): Promise<ProjectsState> {
     const existing: ProjectsState = catalog.projectsByServer[serverKey] ?? {
       loading: false,
       loaded: false,
       error: "",
       projects: [],
     };
+    if (!force) {
+      if (existing.loaded && !existing.error) return Promise.resolve(existing);
+      const inflight = projectsPromises[serverKey];
+      if (inflight) return inflight;
+    }
+    const generation = (projectLoadGeneration[serverKey] ?? 0) + 1;
+    projectLoadGeneration[serverKey] = generation;
     const state: ProjectsState = { ...existing, loading: true, error: "" };
     catalog.projectsByServer[serverKey] = state;
-    bumpCatalog();
-    try {
-      const res = await Server.RequestAsync<ApiProject[]>("GET", "/api/project", undefined, { server: serverKey });
-      if (!res.ok || !Array.isArray(res.json)) {
-        state.error = projectFetchError(serverKey, errorText(res));
-      } else {
-        const items: ProjectItem[] = [];
-        for (const p of res.json) {
-          if (!p || typeof p.id !== "string" || !p.id || typeof p.canonical !== "string" || !p.canonical) continue;
-          const leaf = leafName(p.canonical);
-          const name = (p.name && p.name.trim()) || leaf || p.canonical;
-          items.push({
-            server: serverKey,
-            key: projectKeyOf(serverKey, p.id),
-            id: p.id,
-            name,
-            path: p.canonical,
-            updatedAt: p.time?.active ?? p.time?.updated ?? 0,
-          });
+    bump();
+    const run = (async (): Promise<ProjectsState> => {
+      try {
+        const res = await Server.RequestAsync<ApiProject[]>("GET", "/api/project", undefined, { server: serverKey });
+        if (!res.ok || !Array.isArray(res.json)) {
+          state.error = projectFetchError(serverKey, errorText(res));
+        } else {
+          const items: ProjectItem[] = [];
+          for (const p of res.json) {
+            if (!p || typeof p.id !== "string" || !p.id || typeof p.canonical !== "string" || !p.canonical) continue;
+            const leaf = leafName(p.canonical);
+            const name = (p.name && p.name.trim()) || leaf || p.canonical;
+            items.push({
+              server: serverKey,
+              key: projectKeyOf(serverKey, p.id),
+              id: p.id,
+              name,
+              path: p.canonical,
+              updatedAt: p.time?.active ?? p.time?.updated ?? 0,
+            });
+          }
+          state.projects = items;
+          state.loaded = true;
+          state.error = "";
         }
-        state.projects = items;
-        state.loaded = true;
-        state.error = "";
+      } catch (err) {
+        state.error = projectFetchError(serverKey, String(err));
       }
-    } catch (err) {
-      state.error = projectFetchError(serverKey, String(err));
-    }
-    state.loading = false;
-    rebuildProjects();
-    bumpCatalog();
-    return state;
+      state.loading = false;
+      if (projectLoadGeneration[serverKey] === generation) {
+        rebuildProjects();
+        bump();
+      }
+      return state;
+    })();
+    projectsPromises[serverKey] = run;
+    void run.finally(() => {
+      if (projectsPromises[serverKey] === run) delete projectsPromises[serverKey];
+    });
+    return run;
   }
 
-  /**
-   * Tải project của mọi server đang sẵn sàng (kể cả server SSH). force = false chỉ
-   * tải server chưa có dữ liệu hoặc vừa sẵn sàng trở lại.
-   */
   async function fetchProjects(force = true): Promise<ProjectItem[]> {
     syncServers();
     const ready = catalog.servers.filter((s) => s.state === "ready");
@@ -1106,10 +941,10 @@ export default plugin.defineWindow((ctx) => {
     for (const s of ready) {
       const existing = catalog.projectsByServer[s.key];
       if (!force && existing && existing.loaded && !existing.error) continue;
-      work.push(fetchServerProjects(s.key));
+      work.push(fetchServerProjects(s.key, force));
     }
     if (work.length) await Promise.all(work);
-    else bumpCatalog();
+    else bump();
     rebuildProjects();
     return catalog.projects;
   }
@@ -1118,8 +953,14 @@ export default plugin.defineWindow((ctx) => {
     const dir = project.path;
     const cacheKey = modelCacheKey(project.server, dir);
     const existing = catalog.modelsByKey[cacheKey];
-    if (!force && existing && existing.loaded) return Promise.resolve(existing);
-    if (!force && modelsPromises[cacheKey]) return modelsPromises[cacheKey] as Promise<ModelsState>;
+    if (!force) {
+      if (existing && existing.loaded) return Promise.resolve(existing);
+      const inflight = modelsPromises[cacheKey];
+      if (inflight) return inflight;
+    }
+    // force=true always starts a new request; stale requests arriving late are ignored via the generation number below.
+    const generation = (modelLoadGeneration[cacheKey] ?? 0) + 1;
+    modelLoadGeneration[cacheKey] = generation;
 
     catalog.modelsByKey[cacheKey] = {
       loading: true,
@@ -1128,7 +969,16 @@ export default plugin.defineWindow((ctx) => {
       models: existing?.models ?? [],
       defaultKey: existing?.defaultKey ?? "",
     };
-    bumpCatalog();
+    bump();
+
+    /** Only the latest request writes to the cache; older requests still return their own state to the caller. */
+    const commit = (state: ModelsState): ModelsState => {
+      if (modelLoadGeneration[cacheKey] === generation) {
+        catalog.modelsByKey[cacheKey] = state;
+        bump();
+      }
+      return state;
+    };
 
     const run = (async (): Promise<ModelsState> => {
       try {
@@ -1141,26 +991,25 @@ export default plugin.defineWindow((ctx) => {
           Server.RequestAsync<{ data?: ApiModel | null }>("GET", defaultQuery, undefined, opts),
         ]);
         if (!listRes.ok) {
-          const failed: ModelsState = {
+          return commit({
             loading: false,
             loaded: false,
             error: tr("error.models.load", { detail: errorText(listRes) }),
             models: existing?.models ?? [],
             defaultKey: existing?.defaultKey ?? "",
-          };
-          catalog.modelsByKey[cacheKey] = failed;
-          bumpCatalog();
-          return failed;
+          });
         }
-        let rawModels: ApiModel[] = Array.isArray(listRes.json?.data) ? listRes.json!.data! : [];
+        const listed = listRes.json?.data;
+        let rawModels: ApiModel[] = Array.isArray(listed) ? listed : [];
         let def: ApiModel | null = defaultRes.ok && defaultRes.json?.data ? defaultRes.json.data : null;
         if (!rawModels.length) {
-          // Project thêm thủ công từ thư mục (chưa có trong registry của server): dùng danh mục model mặc định của server.
+          // Folder-added project not yet in the server registry: fall back to the server's default model catalog.
           const [fbList, fbDefault] = await Promise.all([
             Server.RequestAsync<{ data?: ApiModel[] }>("GET", "/api/model", undefined, opts),
             Server.RequestAsync<{ data?: ApiModel | null }>("GET", "/api/model/default", undefined, opts),
           ]);
-          const fbModels = fbList.ok && Array.isArray(fbList.json?.data) ? fbList.json!.data! : [];
+          const fallbackData = fbList.json?.data;
+          const fbModels: ApiModel[] = fbList.ok && Array.isArray(fallbackData) ? fallbackData : [];
           if (fbModels.length) {
             rawModels = fbModels;
             if (fbDefault.ok && fbDefault.json?.data) def = fbDefault.json.data;
@@ -1171,27 +1020,21 @@ export default plugin.defineWindow((ctx) => {
         if (def && typeof def.providerID === "string") {
           defaultKey = modelKeyOf(def.providerID, def.modelID ?? def.id ?? "");
         }
-        const state: ModelsState = {
+        return commit({
           loading: false,
           loaded: true,
           error: models.length ? "" : tr("error.models.none"),
           models,
           defaultKey,
-        };
-        catalog.modelsByKey[cacheKey] = state;
-        bumpCatalog();
-        return state;
+        });
       } catch (err) {
-        const failed: ModelsState = {
+        return commit({
           loading: false,
           loaded: false,
           error: tr("error.models.load", { detail: String(err) }),
           models: existing?.models ?? [],
           defaultKey: existing?.defaultKey ?? "",
-        };
-        catalog.modelsByKey[cacheKey] = failed;
-        bumpCatalog();
-        return failed;
+        });
       }
     })();
 
@@ -1207,6 +1050,7 @@ export default plugin.defineWindow((ctx) => {
     if (has(preferredKey)) return preferredKey;
     const prefs = getPrefs();
     const saved = prefs.lastModelByProject[project.key] ?? "";
+    // Legacy key from when prefs were stored by project.id (local only) — kept to read existing user data.
     const legacy = project.server === LOCAL_SERVER ? prefs.lastModelByProject[project.id] ?? "" : "";
     const last = saved || legacy;
     if (has(last)) return last;
@@ -1219,11 +1063,7 @@ export default plugin.defineWindow((ctx) => {
     return state?.models.find((m) => m.key === modelKey);
   }
 
-  /**
-   * Chọn effort cho model: ưu tiên giá trị truyền vào (nếu hợp lệ), rồi tới
-   * lựa chọn lần trước đã lưu, rồi tới defaultVariant của model, cuối cùng là mặc định.
-   * preferred === undefined nghĩa là không có gì để ưu tiên trước prefs.
-   */
+  /** Passed-in value (even "") wins over saved prefs; undefined falls through to saved prefs, then model defaultVariant. */
   function pickVariantFor(model: ModelOption | undefined, preferred?: string): string {
     if (!model) return "";
     const valid = (v: string) => v === "" || model.variants.some((x) => x.id === v);
@@ -1236,7 +1076,6 @@ export default plugin.defineWindow((ctx) => {
     return model.defaultVariant || "";
   }
 
-  /** Đặt model + effort mặc định cho form từ state model của project. */
   function applyModelSelection(
     project: ProjectItem,
     state: ModelsState,
@@ -1249,8 +1088,27 @@ export default plugin.defineWindow((ctx) => {
     form.variant = pickVariantFor(model, preferredVariant);
   }
 
+  function applyLoadedModelState(
+    project: ProjectItem,
+    state: ModelsState,
+    preferredKey: string,
+    preferredVariant?: string,
+  ): boolean {
+    if (!state.loaded) {
+      form.error = state.error || tr("model.loadError");
+      bump();
+      return false;
+    }
+    applyModelSelection(project, state, preferredKey, preferredVariant);
+    if (!form.modelKey) form.error = state.error || tr("form.error.noModels");
+    bump();
+    return true;
+  }
+
   async function refreshCatalog(showFeedback = false) {
+    if (disposed) return;
     await fetchProjects(true);
+    if (disposed) return;
     if (screen === "compose") {
       const project = findProject(form.projectKey);
       if (project) {
@@ -1262,7 +1120,7 @@ export default plugin.defineWindow((ctx) => {
           } else if (!current.variants.some((v) => v.id === form.variant)) {
             form.variant = pickVariantFor(current, form.variant);
           }
-          bumpForm();
+          bump();
         }
       }
     }
@@ -1284,6 +1142,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function openComposeNew(prefer?: { server?: string; directory?: string }) {
+    modal = "";
     screen = "compose";
     form.mode = "new";
     form.taskID = "";
@@ -1301,7 +1160,7 @@ export default plugin.defineWindow((ctx) => {
 
     task.spawn(async () => {
       const projects = await fetchProjects(true);
-      if (attempt !== form.attempt || screen !== "compose") return;
+      if (disposed || attempt !== form.attempt || screen !== "compose") return;
       const prefs = getPrefs();
       let project = projects.find(
         (p) => p.server === prefs.lastProjectServer && p.id === prefs.lastProjectID,
@@ -1327,21 +1186,14 @@ export default plugin.defineWindow((ctx) => {
       if (!project) project = projects.find((p) => p.server === LOCAL_SERVER) ?? projects[0];
       if (!project) {
         form.error = projectErrorSummary() || tr("form.error.noProjects");
-        bumpForm();
+        bump();
         return;
       }
       form.projectKey = project.key;
-      bumpForm();
+      bump();
       const state = await loadModelsFor(project);
-      if (attempt !== form.attempt || screen !== "compose" || form.projectKey !== project.key) return;
-      if (!state.loaded) {
-        form.error = state.error || tr("model.loadError");
-        bumpForm();
-        return;
-      }
-      applyModelSelection(project, state, "");
-      if (!form.modelKey) form.error = state.error || tr("form.error.noModels");
-      bumpForm();
+      if (disposed || attempt !== form.attempt || screen !== "compose" || form.projectKey !== project.key) return;
+      applyLoadedModelState(project, state, "");
     });
   }
 
@@ -1350,6 +1202,7 @@ export default plugin.defineWindow((ctx) => {
     if (!target || target.status === "doing") return;
     const targetServer = taskServer(target);
     const targetKey = projectKeyOf(targetServer, target.projectID);
+    modal = "";
     screen = "compose";
     form.mode = "edit";
     form.taskID = target.id;
@@ -1367,7 +1220,7 @@ export default plugin.defineWindow((ctx) => {
 
     task.spawn(async () => {
       await fetchProjects(true);
-      if (attempt !== form.attempt || screen !== "compose") return;
+      if (disposed || attempt !== form.attempt || screen !== "compose") return;
       let project = catalog.projects.find((p) => p.key === targetKey);
       if (!project) {
         project = catalog.orphans[targetKey] ?? {
@@ -1379,17 +1232,11 @@ export default plugin.defineWindow((ctx) => {
           updatedAt: 0,
         };
         catalog.orphans[targetKey] = project;
-        bumpCatalog();
+        bump();
       }
       const state = await loadModelsFor(project);
-      if (attempt !== form.attempt || screen !== "compose") return;
-      if (!state.loaded) {
-        form.error = state.error || tr("model.loadError");
-        bumpForm();
-        return;
-      }
-      applyModelSelection(project, state, target.model.key, target.model.variant ?? undefined);
-      bumpForm();
+      if (disposed || attempt !== form.attempt || screen !== "compose") return;
+      applyLoadedModelState(project, state, target.model.key, target.model.variant ?? undefined);
     });
   }
 
@@ -1403,25 +1250,24 @@ export default plugin.defineWindow((ctx) => {
 
     if (!prompt) {
       form.error = tr("form.error.promptRequired");
-      bumpForm();
+      bump();
       return;
     }
     if (!project) {
       form.error = tr("form.error.projectRequired");
-      bumpForm();
+      bump();
       return;
     }
     if (!model) {
       form.error = tr("form.error.modelRequired");
-      bumpForm();
+      bump();
       return;
     }
 
     form.saving = true;
     form.error = "";
-    bumpForm();
+    bump();
 
-    // Effort: nếu giá trị đang chọn không còn hợp lệ với model thì quay về mặc định.
     const variant = form.variant === "" || model.variants.some((v) => v.id === form.variant)
       ? form.variant
       : model.defaultVariant || "";
@@ -1445,7 +1291,7 @@ export default plugin.defineWindow((ctx) => {
           server: project.server,
           projectName: project.name,
           directory: project.path,
-          model: stripModel(model, variant),
+          model: snapshotModel(model, variant),
           updatedAt: now,
         }));
         savedTaskID = existing.id;
@@ -1463,7 +1309,7 @@ export default plugin.defineWindow((ctx) => {
           server: project.server,
           projectName: project.name,
           directory: project.path,
-          model: stripModel(model, variant),
+          model: snapshotModel(model, variant),
           status: "todo",
           createdAt: now,
           updatedAt: now,
@@ -1479,17 +1325,14 @@ export default plugin.defineWindow((ctx) => {
       if (startNow && savedTaskID) await startTask(savedTaskID);
     } catch (err) {
       form.error = tr("form.error.saveFailed", { detail: String(err) });
-      bumpForm();
+      bump();
     } finally {
       form.saving = false;
-      bumpForm();
+      bump();
     }
   }
 
-  // --------------------- modal overlay trong dialog Kanban ------------------
-  // Các bộ chọn project / máy chủ / model là overlay nằm gọn trong dialog Kanban
-  // (cùng cửa sổ, cố định theo dialog). Thêm project trên server từ xa dùng hộp thoại
-  // "Open project" gốc của OpenCode (`Layout.OpenProject`), không tự vẽ bộ chọn thư mục.
+  // --------------------- modal overlay inside Kanban dialog -----------------
 
   function closeModal() {
     modal = "";
@@ -1533,10 +1376,8 @@ export default plugin.defineWindow((ctx) => {
       bump();
       return;
     }
-    // Thêm project:
-    // - Máy này: hộp thoại thư mục gốc của hệ điều hành qua OpenCode (`Workspace.PickDirectoryAsync`).
-    // - Server khác (SSH, WSL, loopback khác): hộp thoại "Open project" gốc của OpenCode
-    //   (`Layout.OpenProject`) — đúng giao diện Add project của host (path + chip + cây thư mục).
+    // Local uses the OS folder dialog via Workspace.PickDirectoryAsync; remote servers must use
+    // host Layout.OpenProject (native Add project UI) because their filesystem isn't local.
     if (server.isLocal) {
       task.spawn(() => pickLocalProject(serverKey));
       return;
@@ -1550,19 +1391,18 @@ export default plugin.defineWindow((ctx) => {
       return;
     }
     form.error = tr("folder.addError", { detail });
-    bumpForm();
+    bump();
   }
 
   /**
-   * Đăng ký thư mục local thành project thật trên server rồi chọn nó.
-   * Dùng đúng cách OpenCode "Add project": GET /api/location?location[directory]=… rồi đọc lại
-   * GET /api/project — không tự bịa id project lưu riêng trong plugin.
+   * Registers a folder through OpenCode's own "Add project" flow (GET /api/location, then
+   * GET /api/project) instead of inventing a project id the server wouldn't know about.
    */
   async function addProjectFromDirectory(serverKey: string, rawDir: string): Promise<boolean> {
     const server = serverByKey(serverKey);
-    const path = canonicalPickerPath((rawDir || "").trim());
+    const path = canonicalPath((rawDir || "").trim());
     if (!server || !path) return false;
-    const existing = catalog.projects.find((p) => p.server === serverKey && samePickerPath(p.path, path));
+    const existing = catalog.projects.find((p) => p.server === serverKey && samePath(p.path, path));
     if (existing) {
       chooseProject(existing.key);
       return true;
@@ -1585,15 +1425,15 @@ export default plugin.defineWindow((ctx) => {
     }
     const info = parseApiLocation(res.json);
     const id = typeof info.project?.id === "string" ? info.project.id : "";
-    const dir = canonicalPickerPath(info.location || info.project?.canonical || info.project?.directory || path) || path;
+    const dir = canonicalPath(info.location || info.project?.canonical || info.project?.directory || path) || path;
     if (!id) {
       addProjectError(tr("folder.noProjectForDir"));
       return false;
     }
-    // Đọc lại danh sách project thật của server để có tên/canonical chuẩn.
+    // Re-read the server's project list to get the canonical name/path.
     await fetchServerProjects(serverKey);
     let item = catalog.projects.find(
-      (p) => p.server === serverKey && (p.id === id || samePickerPath(p.path, dir)),
+      (p) => p.server === serverKey && (p.id === id || samePath(p.path, dir)),
     );
     if (!item) {
       item = {
@@ -1608,17 +1448,16 @@ export default plugin.defineWindow((ctx) => {
       if (state) state.projects = [...state.projects.filter((p) => p.id !== id), item];
       else catalog.orphans[item.key] = item;
       rebuildProjects();
-      bumpCatalog();
+      bump();
     }
     chooseProject(item.key);
     return true;
   }
 
-  /** Máy này: mở hộp thoại thư mục gốc của hệ điều hành qua OpenCode rồi đăng ký project. */
   async function pickLocalProject(serverKey: string) {
     const server = serverByKey(serverKey);
     if (!server) return;
-    // Đóng modal trước khi mở hộp thoại hệ điều hành (OpenCode cũng đóng menu/dialog trước).
+    // Close the modal before opening the OS dialog (OpenCode also closes menus/dialogs first).
     modal = "";
     bump();
     let picked: string | null = null;
@@ -1628,11 +1467,12 @@ export default plugin.defineWindow((ctx) => {
       addProjectError(String(err));
       return;
     }
-    if (!picked) return;
+    if (!picked || disposed) return;
     await addProjectFromDirectory(serverKey, picked);
   }
 
   function chooseProject(key: string) {
+    modal = "";
     if (pickerFor === "filter") {
       filterProjectKey = key;
       screen = "board";
@@ -1652,15 +1492,8 @@ export default plugin.defineWindow((ctx) => {
     bump();
     task.spawn(async () => {
       const state = await loadModelsFor(project);
-      if (attempt !== form.attempt || screen !== "compose" || form.projectKey !== project.key) return;
-      if (!state.loaded) {
-        form.error = state.error || tr("model.loadError");
-        bumpForm();
-        return;
-      }
-      applyModelSelection(project, state, "");
-      if (!form.modelKey) form.error = state.error || tr("form.error.noModels");
-      bumpForm();
+      if (disposed || attempt !== form.attempt || screen !== "compose" || form.projectKey !== project.key) return;
+      applyLoadedModelState(project, state, "");
     });
   }
 
@@ -1668,7 +1501,7 @@ export default plugin.defineWindow((ctx) => {
     const project = findProject(form.projectKey);
     if (!project) {
       form.error = tr("form.error.projectFirst");
-      bumpForm();
+      bump();
       return;
     }
     modelSearchEditor.SetText("");
@@ -1679,10 +1512,10 @@ export default plugin.defineWindow((ctx) => {
       const current = catalog.modelsByKey[modelCacheKey(project.server, project.path)];
       if (current && current.loaded) return;
       const state = await loadModelsFor(project);
-      if (form.projectKey !== project.key) return;
+      if (disposed || form.projectKey !== project.key) return;
       if (!state.loaded) {
         form.error = state.error || tr("model.loadError");
-        bumpForm();
+        bump();
       }
     });
   }
@@ -1714,23 +1547,12 @@ export default plugin.defineWindow((ctx) => {
 
   // --------------------------- task actions --------------------------------
 
-  /** Có task khác đang chạy (hoặc chuẩn bị chạy) trên cùng server, trong cùng / thư mục lồng nhau không. */
   function hasBusyConflict(taskID: string, serverKey: string, directory: string): boolean {
-    for (const t of getTasks()) {
-      if (t.id === taskID) continue;
-      if (
-        (t.status === "doing" || starting.has(t.id)) &&
-        taskServer(t) === serverKey &&
-        pathsOverlap(t.directory, directory)
-      ) {
-        return true;
-      }
-    }
-    return false;
+    return core.hasBusyConflict(getTasks(), starting, taskID, serverKey, directory, taskServer);
   }
 
   function queueTask(target: KanbanTask) {
-    if (target.status === "queued") return;
+    if (target.status === "doing" || target.status === "queued") return;
     const now = System.Now();
     updateTask(target.id, (t) =>
       t.status === "doing" || t.status === "queued"
@@ -1740,9 +1562,8 @@ export default plugin.defineWindow((ctx) => {
     notify("info", tr("toast.task.queued"), target.title);
   }
 
-  /** Khởi động task đầu tiên trong hàng chờ của mỗi project đang rảnh. */
   function processQueues() {
-    if (queueBusy) return;
+    if (disposed || queueBusy) return;
     queueBusy = true;
     try {
       const queued = getTasks()
@@ -1774,12 +1595,12 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function startTask(taskID: string) {
-    if (starting.has(taskID)) return;
+    if (disposed || starting.has(taskID)) return;
     const target = getTasks().find((t) => t.id === taskID);
     if (!target || target.status === "doing") return;
     const serverKey = taskServer(target);
 
-    // Mỗi project (kể cả thư mục lồng nhau) chỉ chạy một session tại một thời điểm, xét theo từng server.
+    // Invariant: one running session per project (nested dirs included) per server; conflicts queue.
     if (hasBusyConflict(taskID, serverKey, target.directory)) {
       if (target.status !== "queued") queueTask(target);
       return;
@@ -1802,12 +1623,12 @@ export default plugin.defineWindow((ctx) => {
       return;
     }
     if (server.state !== "ready") {
-      // Giữ nguyên trạng thái chờ để tự chạy lại khi server kết nối lại.
+      // Keep it queued so it starts automatically again when the server reconnects.
       const reason = serverStateLabel(server.state, server.health, tr) || tr("server.notReady");
       notify("error", tr("toast.task.startFailed"), tr("task.error.serverNotReady", { server: server.name, reason }));
       return;
     }
-    // CanWrite() phản ánh server hiện tại của cửa sổ; với server khác, để request tự báo lỗi nếu thiếu quyền.
+    // CanWrite() reflects the window's current server; for other servers, let the request report any missing permission.
     const currentServer = Servers.Current() || LOCAL_SERVER;
     if (serverKey === currentServer && !Server.CanWrite()) {
       notify("error", tr("toast.task.startFailed"), tr("task.error.serverWritePermission"));
@@ -1841,7 +1662,7 @@ export default plugin.defineWindow((ctx) => {
         return;
       }
 
-      // Task có thể đã bị xoá trong lúc chờ tạo session: dừng session vừa tạo.
+      // The task may have been deleted while waiting for session creation: stop the session just created.
       if (!getTasks().some((t) => t.id === taskID)) {
         try {
           await Server.RequestAsync(
@@ -1850,8 +1671,8 @@ export default plugin.defineWindow((ctx) => {
             undefined,
             opts,
           );
-        } catch {
-          // bỏ qua
+        } catch (err) {
+          console.warn("[kanban] failed to stop session of deleted task", err);
         }
         return;
       }
@@ -1874,10 +1695,10 @@ export default plugin.defineWindow((ctx) => {
       try {
         Sessions.SetOwner(sessionID, { badge: "Kanban", hideFromList: false });
       } catch (err) {
-        console.warn("[kanban] không đặt được nhãn session", err);
+        console.warn("[kanban] failed to set session owner label", err);
       }
 
-      let sent: ServerResponse<any>;
+      let sent: ServerResponse<unknown>;
       try {
         sent = await Server.RequestAsync(
           "POST",
@@ -1917,7 +1738,7 @@ export default plugin.defineWindow((ctx) => {
       revertQueued();
     } finally {
       starting.delete(taskID);
-      // Nếu task vừa rồi thất bại trước khi kịp chạy, hàng chờ của project có thể tiến tiếp.
+      // If the task just failed before it could run, the project's queue may be able to advance.
       processQueues();
     }
   }
@@ -1937,7 +1758,7 @@ export default plugin.defineWindow((ctx) => {
         return;
       }
       notify("info", tr("toast.task.stopRequested"), target.title);
-      requestReconcile(0.8);
+      requestReconcile(RECONCILE_SOON_DELAY_S);
     } catch (err) {
       notify("error", tr("toast.session.stopFailed"), String(err));
     }
@@ -1946,14 +1767,13 @@ export default plugin.defineWindow((ctx) => {
   function askDelete(taskID: string) {
     pendingDelete = pendingDelete === taskID ? "" : taskID;
     bump();
-    return undefined;
   }
 
   async function deleteTask(taskID: string) {
     const target = getTasks().find((t) => t.id === taskID);
     if (!target) return;
     pendingDelete = "";
-    // Task đang chạy: dừng session trước để không chiếm "khoá" project của hàng chờ.
+    // Running task: stop the session first so it doesn't hold the project "lock" for the queue.
     if (target.status === "doing" && target.sessionID) {
       try {
         await Server.RequestAsync(
@@ -1963,7 +1783,7 @@ export default plugin.defineWindow((ctx) => {
           { server: taskServer(target) },
         );
       } catch (err) {
-        console.warn("[kanban] không dừng được session khi xoá task", err);
+        console.warn("[kanban] failed to stop session while deleting task", err);
       }
     }
     setTasks(getTasks().filter((t) => t.id !== taskID));
@@ -1973,7 +1793,12 @@ export default plugin.defineWindow((ctx) => {
 
   function openSession(target: KanbanTask) {
     if (!target.sessionID) return;
-    const tab = Tabs.Open({ server: taskServer(target), sessionId: target.sessionID, focus: true });
+    let tab: unknown = null;
+    try {
+      tab = Tabs.Open({ server: taskServer(target), sessionId: target.sessionID, focus: true });
+    } catch (err) {
+      console.warn("[kanban] failed to open session", err);
+    }
     if (!tab) notify("error", tr("toast.session.openFailed"), tr("task.error.sessionOpenFailed"));
   }
 
@@ -1986,16 +1811,11 @@ export default plugin.defineWindow((ctx) => {
       return;
     }
     if (target.status === "doing") return;
-    const now = System.Now();
     if (lane === "queued") {
-      if (target.status === "queued") return;
-      updateTask(target.id, (t) =>
-        t.status === "queued" || t.status === "doing"
-          ? t
-          : { ...t, status: "queued", queuedAt: now, error: undefined, finishedAt: undefined, updatedAt: now },
-      );
+      queueTask(target);
       return;
     }
+    const now = System.Now();
     if (lane === "todo") {
       if (target.status === "todo") return;
       updateTask(target.id, (t) =>
@@ -2005,7 +1825,6 @@ export default plugin.defineWindow((ctx) => {
       );
       return;
     }
-    // lane === "done"
     if (target.status === "done" || target.status === "queued") return;
     updateTask(target.id, (t) =>
       t.status === "done"
@@ -2017,6 +1836,7 @@ export default plugin.defineWindow((ctx) => {
   // ----------------------------- reconciler --------------------------------
 
   function requestReconcile(delaySeconds = 1.5) {
+    if (disposed) return;
     if (reconciling) {
       reconcileAgain = true;
       return;
@@ -2040,7 +1860,7 @@ export default plugin.defineWindow((ctx) => {
       return finished;
     });
     if (!finished) return;
-    tasksStore.Set(next);
+    setTasks(next);
 
     try {
       if (status === "todo") {
@@ -2073,11 +1893,10 @@ export default plugin.defineWindow((ctx) => {
         App.Announce(tr("announce.taskFailed", { title, task: body }), "assertive");
       }
     } catch (err) {
-      console.warn("[kanban] không gửi được thông báo", err);
+      console.warn("[kanban] failed to send notification", err);
     }
   }
 
-  /** Session đang chạy theo Sessions service của host (busy hoặc đang chờ người dùng). */
   function sessionIsRunning(session: Session): boolean {
     return !!(
       session.busy ||
@@ -2088,6 +1907,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   async function reconcile() {
+    if (disposed) return;
     if (reconciling) {
       reconcileAgain = true;
       return;
@@ -2105,8 +1925,8 @@ export default plugin.defineWindow((ctx) => {
         if (!server || server.state !== "ready") continue;
         const sid = item.sessionID as string;
 
-        // Trạng thái sống lấy từ Sessions service của host (Sessions.Get + Sessions.Changed),
-        // không tự poll /api/session/active nữa.
+        // Live status comes from the host Sessions service (Sessions.Changed wakes reconcile);
+        // don't poll /api/session/active.
         const session = Sessions.Get(sid, serverKey) ?? null;
         const cur = getTasks().find((x) => x.id === item.id);
         if (!cur || cur.status !== "doing" || cur.sessionID !== sid) continue;
@@ -2120,7 +1940,7 @@ export default plugin.defineWindow((ctx) => {
           continue;
         }
 
-        // Session đã dừng (hoặc host chưa thấy): đọc outcome cuối từ server một lần.
+        // Session stopped (or host hasn't seen it): fetch the final outcome from the server once.
         let infoRes: ServerResponse<{ data?: ApiSession }> | null = null;
         try {
           infoRes = await Server.RequestAsync<{ data?: ApiSession }>(
@@ -2130,7 +1950,7 @@ export default plugin.defineWindow((ctx) => {
             { server: serverKey },
           );
         } catch (err) {
-          console.warn("[kanban] không đọc được session", err);
+          console.warn("[kanban] failed to read session", err);
         }
         const latest = getTasks().find((x) => x.id === item.id);
         if (!latest || latest.status !== "doing" || latest.sessionID !== sid) continue;
@@ -2157,7 +1977,7 @@ export default plugin.defineWindow((ctx) => {
             }
             const hasRun = !!(info?.time?.busy || info?.time?.idle) || !!latest.seenRunning;
             if (!hasRun) {
-              if (now - (latest.startedAt ?? latest.updatedAt ?? now) < 15000) continue;
+              if (now - (latest.startedAt ?? latest.updatedAt ?? now) < SESSION_START_GRACE_MS) continue;
               finishTask(item.id, sid, "failed", tr("task.error.sessionNotStarted"));
               continue;
             }
@@ -2166,7 +1986,7 @@ export default plugin.defineWindow((ctx) => {
           }
         }
 
-        // Không đọc được REST: dùng trạng thái Session của host nếu đã có.
+        // REST read failed: fall back to the host Session state if available.
         const latestSession = Sessions.Get(sid, serverKey) ?? session;
         if (!latestSession) continue;
         if (latestSession.status === "error" || latestSession.lastErrorStatus) {
@@ -2175,29 +1995,28 @@ export default plugin.defineWindow((ctx) => {
         }
         const hasRun = !!latest.seenRunning || !!latestSession.updated || (latestSession.messages ?? 0) > 0;
         if (!hasRun) {
-          if (now - (latest.startedAt ?? latest.updatedAt ?? now) < 15000) continue;
+          if (now - (latest.startedAt ?? latest.updatedAt ?? now) < SESSION_START_GRACE_MS) continue;
           finishTask(item.id, sid, "failed", tr("task.error.sessionNotStarted"));
           continue;
         }
         finishTask(item.id, sid, "done");
       }
     } catch (err) {
-      console.warn("[kanban] reconcile lỗi", err);
+      console.warn("[kanban] reconcile failed", err);
     } finally {
       reconciling = false;
       const again = reconcileAgain;
       reconcileAgain = false;
-      // Lưới an toàn thưa hơn: Sessions.Changed đã đánh thức reconcile ngay khi session đổi.
-      if (anyDoing()) requestReconcile(again ? 0.4 : 5);
+      // Sparser safety net: Sessions.Changed already wakes reconcile as soon as a session changes.
+      if (!disposed && anyDoing()) {
+        requestReconcile(again ? RECONCILE_NEXT_DELAY_S : RECONCILE_SAFETY_DELAY_S);
+      }
     }
   }
 
   // ------------------------------- UI --------------------------------------
-  // Bám sát ngôn ngữ thiết kế của OpenCode Desktop (xem packages/desktop/plugins/*):
-  // - chữ: body 13/20 tracking -0.04, heading 13 medium, tiêu đề 15 medium tracking -0.13, ghi chú 12/16
-  // - panel: radius 8, viền 0.5px border-base trên nền bg-base; khối/cột dùng surface-1
-  // - thẻ: bg-base, viền border-weak 0.5, radius 6; hàng chọn: hover surface-hover, radius 6
-  // - nút: contrast (chính), neutral (phụ), ghost / ghost-muted (hàng, icon)
+  // Typography and spacing mirror OpenCode Desktop's design language (packages/desktop/plugins/*):
+  // contrast = primary, neutral = secondary, ghost / ghost-muted = rows and icons.
 
   const T_TITLE: UiTextProps = { size: 15, weight: "medium", lineHeight: 20, tracking: -0.13 };
   const T_HEADING: UiTextProps = { size: 13, weight: "medium", lineHeight: 16, tracking: -0.04 };
@@ -2229,7 +2048,6 @@ export default plugin.defineWindow((ctx) => {
     "avatar-purple",
   ];
 
-  /** Letter tile theo token avatar của OpenCode: màu nền hash từ tên, chữ `avatar-text`, viền `avatar-ring`. */
   function letterTile(seed: string, size: number): UiNode {
     let hash = 0;
     for (const ch of seed || "") hash = (hash * 31 + ch.codePointAt(0)!) >>> 0;
@@ -2319,17 +2137,6 @@ export default plugin.defineWindow((ctx) => {
 
   // ------------------------------ Home -------------------------------------
 
-  function homeTaskOrder(tasks: KanbanTask[]): KanbanTask[] {
-    const rank: Record<TaskStatus, number> = { doing: 0, queued: 1, todo: 2, failed: 3, done: 4 };
-    return tasks.slice().sort((a, b) => {
-      const r = rank[a.status] - rank[b.status];
-      if (r !== 0) return r;
-      if (a.status === "doing") return (a.startedAt ?? 0) - (b.startedAt ?? 0);
-      if (a.status === "queued") return (a.queuedAt ?? a.updatedAt ?? 0) - (b.queuedAt ?? b.updatedAt ?? 0);
-      return (b.updatedAt || 0) - (a.updatedAt || 0);
-    });
-  }
-
   function buildHomeHeader(view: View, opts: RenderOpts, summary: string, running: number, queued: number): UiNode {
     const collapsed = homeCollapsed;
     return ui.row({ key: "home-head", w: "full", h: 28, pl: 6, pr: 2, align: "center", gap: 6 }, [
@@ -2375,6 +2182,52 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
+  type QuickActionKey = "run" | "retry" | "cancel-queue" | "stop";
+
+  interface QuickTaskAction {
+    key: QuickActionKey;
+    icon: IconName;
+    helpKey: string;
+    run: () => void;
+  }
+
+  function quickTaskAction(item: KanbanTask, surface: "home" | "card"): QuickTaskAction | null {
+    const home = surface === "home";
+    if (item.status === "todo" || (item.status === "done" && !item.sessionID)) {
+      return {
+        key: "run",
+        icon: "arrow-right",
+        helpKey: home ? "action.runTask" : "card.runHelp",
+        run: () => task.spawn(() => startTask(item.id)),
+      };
+    }
+    if (item.status === "queued") {
+      return {
+        key: "cancel-queue",
+        icon: "xmark-small",
+        helpKey: home ? "action.cancelQueue" : "card.cancelQueueHelp",
+        run: () => cancelQueue(item.id),
+      };
+    }
+    if (item.status === "doing") {
+      return {
+        key: "stop",
+        icon: "stop",
+        helpKey: home ? "action.stopTask" : "card.stopHelp",
+        run: () => task.spawn(() => stopTask(item.id)),
+      };
+    }
+    if (item.status === "failed" || (item.status === "done" && item.sessionID)) {
+      return {
+        key: item.status === "failed" && home ? "run" : "retry",
+        icon: "refresh",
+        helpKey: home ? "action.runAgain" : "card.retryHelp",
+        run: () => task.spawn(() => startTask(item.id)),
+      };
+    }
+    return null;
+  }
+
   function buildHomeRow(view: View, item: KanbanTask, session: Session | null): UiNode {
     const meta = taskMetaText(item);
     const hasSession = !!item.sessionID;
@@ -2397,63 +2250,19 @@ export default plugin.defineWindow((ctx) => {
             6,
           );
 
-    const actions: (UiNode | null)[] = [];
-    if (item.status === "todo" || (item.status === "done" && !item.sessionID)) {
-      actions.push(
-        ui.iconButton({
-          key: "run",
-          icon: "arrow-right",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("action.runTask"),
-          onPress: view.Handler(() => task.spawn(() => startTask(item.id))),
-        }),
-      );
-    } else if (item.status === "queued") {
-      actions.push(
-        ui.iconButton({
-          key: "cancel-queue",
-          icon: "xmark-small",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("action.cancelQueue"),
-          onPress: view.Handler(() => cancelQueue(item.id)),
-        }),
-      );
-    } else if (item.status === "doing") {
-      actions.push(
-        ui.iconButton({
-          key: "stop",
-          icon: "stop",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("action.stopTask"),
-          onPress: view.Handler(() => task.spawn(() => stopTask(item.id))),
-        }),
-      );
-    } else if (item.status === "failed") {
-      actions.push(
-        ui.iconButton({
-          key: "run",
-          icon: "refresh",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("action.runAgain"),
-          onPress: view.Handler(() => task.spawn(() => startTask(item.id))),
-        }),
-      );
-    } else if (item.status === "done" && item.sessionID) {
-      actions.push(
-        ui.iconButton({
-          key: "retry",
-          icon: "refresh",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("action.runAgain"),
-          onPress: view.Handler(() => task.spawn(() => startTask(item.id))),
-        }),
-      );
-    }
+    const quick = quickTaskAction(item, "home");
+    const actions: (UiNode | null)[] = quick
+      ? [
+          ui.iconButton({
+            key: quick.key,
+            icon: quick.icon,
+            size: "small",
+            variant: "ghost-muted",
+            help: tr(quick.helpKey),
+            onPress: view.Handler(() => quick.run()),
+          }),
+        ]
+      : [];
 
     return ui.row(
       {
@@ -2499,11 +2308,10 @@ export default plugin.defineWindow((ctx) => {
 
   function buildHomeBoard(
     view: View,
-    opts: RenderOpts,
     tasks: KanbanTask[],
     live: Record<string, Session | null>,
   ): UiNode {
-    const sorted = homeTaskOrder(tasks);
+    const sorted = core.homeTaskOrder(tasks);
     const shown = sorted.slice(0, HOME_ROW_LIMIT);
     const children: (UiNode | null)[] = [];
 
@@ -2603,7 +2411,7 @@ export default plugin.defineWindow((ctx) => {
     filterLabel: string,
   ): UiNode {
     return ui.col({ key: "header", w: "full", shrink: false, gap: 0 }, [
-      // Header chuẩn của dialog host (title + description) + nút đóng tự quản lý state boardOpen.
+      // hideClose + custom close button keep boardOpen in sync with the host dialog.
       ui.row({ key: "title-row", w: "full", align: "center", gap: 4, pr: 12 }, [
         ui.dialogHeader({
           key: "board-header",
@@ -2670,7 +2478,7 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function buildCard(view: View, opts: RenderOpts, item: KanbanTask, session: Session | null): UiNode {
-    // Xác nhận xoá ngay trên card (Kanban tự chứa mọi thứ, không mở dialog khác của host).
+    // Delete confirmation inline on the card (Kanban is self-contained and does not open other host dialogs).
     if (pendingDelete === item.id) {
       return ui.col(
         {
@@ -2815,54 +2623,32 @@ export default plugin.defineWindow((ctx) => {
     }
 
     const actions: (UiNode | null)[] = [];
-    if (item.status === "todo" || (item.status === "done" && !item.sessionID)) {
-      actions.push(
-        ui.button({
-          key: "run",
-          text: tr("action.run"),
-          icon: "arrow-right",
-          size: "small",
-          variant: "neutral",
-          help: tr("card.runHelp"),
-          onPress: view.Handler(() => task.spawn(() => startTask(item.id))),
-        }),
-      );
-    }
-    if (item.status === "queued") {
-      actions.push(
-        ui.iconButton({
-          key: "cancel-queue",
-          icon: "xmark-small",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("card.cancelQueueHelp"),
-          onPress: view.Handler(() => cancelQueue(item.id)),
-        }),
-      );
-    }
-    if (item.status === "failed" || (item.status === "done" && item.sessionID)) {
-      actions.push(
-        ui.iconButton({
-          key: "retry",
-          icon: "refresh",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("card.retryHelp"),
-          onPress: view.Handler(() => task.spawn(() => startTask(item.id))),
-        }),
-      );
-    }
-    if (item.status === "doing") {
-      actions.push(
-        ui.iconButton({
-          key: "stop",
-          icon: "stop",
-          size: "small",
-          variant: "ghost-muted",
-          help: tr("card.stopHelp"),
-          onPress: view.Handler(() => task.spawn(() => stopTask(item.id))),
-        }),
-      );
+    const quick = quickTaskAction(item, "card");
+    if (quick) {
+      if (quick.key === "run") {
+        actions.push(
+          ui.button({
+            key: "run",
+            text: tr("action.run"),
+            icon: "arrow-right",
+            size: "small",
+            variant: "neutral",
+            help: tr(quick.helpKey),
+            onPress: view.Handler(() => quick.run()),
+          }),
+        );
+      } else {
+        actions.push(
+          ui.iconButton({
+            key: quick.key,
+            icon: quick.icon,
+            size: "small",
+            variant: "ghost-muted",
+            help: tr(quick.helpKey),
+            onPress: view.Handler(() => quick.run()),
+          }),
+        );
+      }
     }
     if (item.sessionID) {
       actions.push(
@@ -2933,11 +2719,7 @@ export default plugin.defineWindow((ctx) => {
     live: Record<string, Session | null>,
     filtered: boolean,
   ): UiNode {
-    const sorted = list.slice().sort((a, b) => {
-      if (column.id === "doing") return (a.startedAt ?? 0) - (b.startedAt ?? 0);
-      if (column.id === "queued") return (a.queuedAt ?? a.updatedAt ?? 0) - (b.queuedAt ?? b.updatedAt ?? 0);
-      return (b.updatedAt || 0) - (a.updatedAt || 0);
-    });
+    const sorted = list.slice().sort((a, b) => core.compareTasksInColumn(column.id, a, b));
     const cards: (UiNode | null)[] = [];
     if (!sorted.length) {
       const emptyText = filtered ? tr("column.filteredEmpty") : column.emptyText;
@@ -3106,7 +2888,7 @@ export default plugin.defineWindow((ctx) => {
     );
   }
 
-  function buildComposeScreen(view: View, opts: RenderOpts): UiNode {
+  function buildComposeScreen(view: View): UiNode {
     const project = findProject(form.projectKey);
     const state = project ? catalog.modelsByKey[modelCacheKey(project.server, project.path)] : undefined;
     const model = state?.models.find((m) => m.key === form.modelKey);
@@ -3182,7 +2964,7 @@ export default plugin.defineWindow((ctx) => {
     rows.push(
       ui.col({ key: "prompt-wrap", w: "full", gap: 8 }, [
         ui.row({ key: "label-row", w: "full", align: "center", gap: 8 }, [
-          ui.text("Prompt", { key: "label", ...T_HEADING, color: "text-chrome", noWrap: true }),
+          ui.text(tr("compose.promptLabel"), { key: "label", ...T_HEADING, color: "text-chrome", noWrap: true }),
           ui.text(tr("compose.promptHint"), {
             key: "hint",
             ...T_NOTE,
@@ -3234,7 +3016,7 @@ export default plugin.defineWindow((ctx) => {
       composeOptionRow(view, {
         key: "project-trigger",
         icon: "folder",
-        label: "Project",
+        label: tr("compose.projectLabel"),
         value: projectValue,
         description: projectDesc,
         onPress: () => openProjectPicker("form"),
@@ -3243,7 +3025,7 @@ export default plugin.defineWindow((ctx) => {
       composeOptionRow(view, {
         key: "model-trigger",
         icon: "models",
-        label: "Model",
+        label: tr("compose.modelLabel"),
         value: modelValue,
         description: modelDesc,
         onPress: () => openModelPicker(),
@@ -3257,7 +3039,7 @@ export default plugin.defineWindow((ctx) => {
         ui.col({ key: "effort-block", w: "full", gap: 8, px: 12, py: 10 }, [
           ui.row({ key: "effort-head", w: "full", align: "center", gap: 6 }, [
             ui.icon("brain", { key: "ic", size: 16, color: "icon-weak", shrink: false }),
-            ui.text("Effort", { key: "label", ...T_NOTE, color: "text-muted", noWrap: true }),
+            ui.text(tr("compose.effortLabel"), { key: "label", ...T_NOTE, color: "text-muted", noWrap: true }),
             ui.text(tr("compose.effortHint"), {
               key: "hint",
               ...T_NOTE,
@@ -3380,7 +3162,7 @@ export default plugin.defineWindow((ctx) => {
     ]);
   }
 
-  // ------------------------------ pickers / modal (overlay trong c?a s?) ---
+  // ------------------------------ pickers / modal (overlay in window) -----
 
   function optionRow(
     view: View,
@@ -3600,7 +3382,7 @@ export default plugin.defineWindow((ctx) => {
         }),
       );
     }
-    // Header chuẩn của host (title 15pt + description); hideClose vì overlay này tự quản lý việc đóng.
+    // hideClose: this overlay manages closing itself.
     head.push(
       ui.dialogHeader({
         key: "modal-header",
@@ -3733,11 +3515,8 @@ export default plugin.defineWindow((ctx) => {
       );
     }
 
-    if (q) {
-      for (const p of filtered.slice().sort(compareProjectsByUpdated)) pushProject(p);
-    } else {
-      for (const p of filtered.slice().sort(compareProjectsByUpdated)) pushProject(p);
-
+    for (const p of filtered.slice().sort(compareProjectsByUpdated)) pushProject(p);
+    if (!q) {
       rows.push(
         ui.option(
           {
@@ -3871,7 +3650,7 @@ export default plugin.defineWindow((ctx) => {
     const q = fold(serverQuery);
     const servers = catalog.servers.filter((s) => {
       if (!q) return true;
-      const extra = s.isLocal ? "may tinh nay this computer local may chu cuc bo" : "";
+      const extra = s.isLocal ? tr("server.localSearchExtra") : "";
       return fold(`${s.name} ${s.label} ${extra}`).includes(q);
     });
     const rows: (UiNode | null)[] = [];
@@ -3939,7 +3718,6 @@ export default plugin.defineWindow((ctx) => {
 
     const entries: ModelListRow[] = [];
     if (state?.loaded && filtered.length) {
-      // Gom model theo provider, provider theo thứ tự tên.
       const groups: Record<string, ModelOption[]> = {};
       for (const m of filtered) {
         const list = groups[m.providerName] ?? (groups[m.providerName] = []);
@@ -3975,7 +3753,7 @@ export default plugin.defineWindow((ctx) => {
         all.length ? tr("model.noMatch") : tr("error.models.none"),
       );
     } else {
-      // Danh sách model có thể rất dài: dùng virtualList của host, chỉ dựng các dòng đang thấy.
+      // The model list can be very long: use the host virtualList, building only visible rows.
       listArea = ui.listbox(
         { key: "picker-list", w: "full", grow: 1, minH: 0, pad: 4 },
         [
@@ -3986,7 +3764,7 @@ export default plugin.defineWindow((ctx) => {
             minH: 0,
             count: entries.length,
             estimatedRowHeight: 44,
-            version: `${modelQuery}|${form.modelKey}|${I18n.Locale().id}|${catalogVersion}`,
+            version: `${modelQuery}|${form.modelKey}|${I18n.Locale().id}|${changed.Version()}`,
             rowKey: (index) => entries[index].key,
             renderRow: (index) => {
               const entry = entries[index];
@@ -4055,7 +3833,7 @@ export default plugin.defineWindow((ctx) => {
     });
   }
 
-  function buildModalOverlay(view: View, opts: RenderOpts): UiNode | null {
+  function buildModalOverlay(view: View): UiNode | null {
     if (!modal) return null;
     const maxH = 560;
     let card: UiNode;
@@ -4084,8 +3862,6 @@ export default plugin.defineWindow((ctx) => {
     tasks: KanbanTask[],
     live: Record<string, Session | null>,
   ): UiNode {
-    // Trang Home: khối gọn theo phong cách danh sách Home của OpenCode (nhãn mục + panel
-    // surface-1 có hàng tóm tắt); mọi thao tác soạn/sửa mở dialog Kanban cố định.
     if (opts.surface === "home") {
       const summary = tr("count.tasks", { count: tasks.length });
       const running = tasks.filter((t) => t.status === "doing").length;
@@ -4094,28 +3870,21 @@ export default plugin.defineWindow((ctx) => {
       if (homeCollapsed) return header;
       return ui.col({ key: "home-kanban", w: "full", gap: 8 }, [
         header,
-        buildHomeBoard(view, opts, tasks, live),
+        buildHomeBoard(view, tasks, live),
       ]);
     }
 
     const inner: UiNode =
-      screen === "compose" ? buildComposeScreen(view, opts) : buildBoardScreen(view, opts, tasks, live);
+      screen === "compose" ? buildComposeScreen(view) : buildBoardScreen(view, opts, tasks, live);
 
-    // Host Dialog (fullscreen) đã lo khung + overlay cố định; thân dialog chỉ vẽ nội dung
-    // và modal overlay của các bộ chọn (project / máy chủ / model) nằm gọn bên trong.
+    // Host Dialog already draws the frame/overlay; picker modals must stay inside the dialog body.
     return ui.col({ key: "dialog-root", w: "full", h: "full", fill: "bg-base", gap: 0 }, [
       inner,
-      buildModalOverlay(view, opts),
+      buildModalOverlay(view),
     ]);
   }
 
   function renderKanban(view: View, opts: RenderOpts): UiNode | null {
-    if (opts.surface === "home") {
-      if (opts.directory) homeDirectory = opts.directory;
-      if (opts.server) homeServer = opts.server;
-    }
-    if (opts.surface === "dialog" && opts.directory) boardDirectory = opts.directory;
-
     const tasks = getTasks();
     const live: Record<string, Session | null> = {};
     const liveKey: string[] = [];
@@ -4134,8 +3903,6 @@ export default plugin.defineWindow((ctx) => {
     const version = [
       tasksStore.Version(),
       changed.Version(),
-      catalogVersion,
-      formVersion,
       screen,
       searchQuery,
       filterProjectKey,
@@ -4151,6 +3918,7 @@ export default plugin.defineWindow((ctx) => {
       homeCollapsed ? 1 : 0,
       opts.surface,
       opts.directory,
+      opts.server,
       liveKey.join(","),
     ].join("|");
 
@@ -4159,8 +3927,7 @@ export default plugin.defineWindow((ctx) => {
 
   // --------------------------- contributions -------------------------------
 
-  // Kanban mở dưới dạng dialog fullscreen của host: cố định trong cửa sổ OpenCode
-  // (không phải cửa sổ phụ di chuyển tự do), dùng khung + overlay + phím Esc của host.
+  // Host fullscreen dialog, not a floating window: stays fixed in the OpenCode window and inherits frame/overlay/Esc.
   ctx.AddDialog({
     id: "board",
     title: tr("title.base"),
@@ -4177,12 +3944,14 @@ export default plugin.defineWindow((ctx) => {
     id: "home-kanban",
     at: "home.main",
     order: 30,
-    render: (view, props) =>
-      renderKanban(view, {
-        surface: "home",
-        directory: props.directory ?? "",
-        server: props.server ?? "",
-      }),
+    render: (view, props) => {
+      const directory = props.directory ?? "";
+      const server = props.server ?? "";
+      // Remember the latest Home context for the "+ New task" button in the dialog and the new-task command.
+      if (directory) homeDirectory = directory;
+      if (server) homeServer = server;
+      return renderKanban(view, { surface: "home", directory, server });
+    },
   });
 
   titlebar = ctx.AddTitlebarItem({
@@ -4192,7 +3961,7 @@ export default plugin.defineWindow((ctx) => {
       icon: "checklist",
       label: "Kanban",
       title: tr("titlebar.toggle"),
-      pressed: boardOpen && Dialog.IsOpen("board"),
+      pressed: boardOpen && dialogIsOpen("board"),
     }),
     run: () => openBoard(),
   });
@@ -4216,7 +3985,7 @@ export default plugin.defineWindow((ctx) => {
       const routed = Sessions.Routed();
       openComposeNew({
         server: homeServer || routed?.serverId || undefined,
-        directory: boardDirectory || homeDirectory || routed?.directory || undefined,
+        directory: homeDirectory || routed?.directory || undefined,
       });
     },
   });
@@ -4224,6 +3993,7 @@ export default plugin.defineWindow((ctx) => {
   // ----------------------------- wiring ------------------------------------
 
   ctx.Disposing.Connect(() => {
+    disposed = true;
     clearPendingPick();
     if (reconcileTimer) {
       task.cancel(reconcileTimer);
@@ -4231,36 +4001,36 @@ export default plugin.defineWindow((ctx) => {
     }
     try {
       App.SetBadge(0);
-    } catch {
-      // bỏ qua
+    } catch (err) {
+      console.warn("[kanban] failed to clear badge on dispose", err);
     }
   });
 
   tasksStore.Changed.Connect(() => {
-    changed.Fire();
+    bump();
     refreshTitlebar();
     syncBadge();
     processQueues();
-    if (anyDoing()) requestReconcile(1.2);
+    if (anyDoing()) requestReconcile(RECONCILE_AFTER_CHANGE_DELAY_S);
   });
 
   prefsStore.Changed.Connect(() => {
-    changed.Fire();
+    bump();
   });
 
   I18n.Changed.Connect(() => {
-    changed.Fire();
+    bump();
     refreshTitlebar();
   });
 
-  // Catalog model của host đổi (thêm/bớt provider/model): tải lại model của project đang soạn.
   Models.Changed.Connect(() => {
     task.spawn(async () => {
+      if (disposed) return;
       if (screen === "compose") {
         const project = findProject(form.projectKey);
         if (project) await loadModelsFor(project, true);
       }
-      bumpCatalog();
+      bump();
     });
   });
 
@@ -4273,26 +4043,27 @@ export default plugin.defineWindow((ctx) => {
         (!session.serverId || taskServer(t) === session.serverId),
     );
     if (mine) {
-      changed.Fire();
-      requestReconcile(1.2);
+      bump();
+      requestReconcile(RECONCILE_AFTER_CHANGE_DELAY_S);
     }
   });
 
   Servers.Changed.Connect(() => {
     task.spawn(async () => {
+      if (disposed) return;
       const changedServers = syncServers();
       if (!changedServers) return;
       await fetchProjects(false);
-      // Host vừa chuyển sang server đã chọn trong hộp thoại "Open project": kiểm tra project mới.
+      if (disposed) return;
+      // Host just switched to the server selected in the "Open project" dialog: check for the new project.
       if (pendingPick) handlePickSignal();
       processQueues();
-      if (anyDoing()) requestReconcile(0.8);
+      if (anyDoing()) requestReconcile(RECONCILE_SOON_DELAY_S);
       bump();
     });
   });
 
-  // Hộp thoại "Open project" gốc của OpenCode mở draft tab khi người dùng chọn thư mục:
-  // đóng ngay draft tab đó, trả lại tab cũ rồi đọc lại project và tự chọn trong Kanban.
+  // Native "Open project" opens a draft tab when a folder is picked: absorb it on tab changes (see absorbPickDraft).
   Tabs.Changed.Connect(() => {
     if (pendingPick) handlePickSignal();
   });
@@ -4303,37 +4074,39 @@ export default plugin.defineWindow((ctx) => {
 
   searchEditor.Changed.Connect((text) => {
     searchQuery = text.trim();
-    changed.Fire();
+    bump();
   });
 
   projectSearchEditor.Changed.Connect((text) => {
     projectQuery = text.trim();
-    changed.Fire();
+    bump();
   });
 
   serverSearchEditor.Changed.Connect((text) => {
     serverQuery = text.trim();
-    changed.Fire();
+    bump();
   });
 
   modelSearchEditor.Changed.Connect((text) => {
     modelQuery = text.trim();
-    changed.Fire();
+    bump();
   });
 
   Server.Connected.Connect((connected) => {
     if (!connected) return;
     task.spawn(async () => {
       await refreshCatalog(false);
+      if (disposed) return;
       processQueues();
-      if (anyDoing()) requestReconcile(0.8);
+      if (anyDoing()) requestReconcile(RECONCILE_SOON_DELAY_S);
     });
   });
 
   task.spawn(async () => {
     await refreshCatalog(false);
+    if (disposed) return;
     processQueues();
     syncBadge();
-    if (anyDoing()) requestReconcile(0.8);
+    if (anyDoing()) requestReconcile(RECONCILE_SOON_DELAY_S);
   });
 });

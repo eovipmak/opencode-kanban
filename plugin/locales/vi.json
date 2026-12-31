@@ -21,6 +21,7 @@
 
   "server.local": "Cục bộ",
   "server.thisComputer": "Máy tính này",
+  "server.localSearchExtra": "may tinh nay this computer local may chu cuc bo",
   "server.notReady": "chưa sẵn sàng",
   "server.state.starting": "Đang khởi động…",
   "server.state.auth": "Cần đăng nhập",
@@ -154,6 +155,10 @@
   "compose.titleNew": "Task mới",
   "compose.subtitleEdit": "Cập nhật prompt, project, model hoặc effort của task.",
   "compose.subtitleNew": "Mô tả việc cần làm, chọn project, model và effort rồi lưu hoặc chạy ngay.",
+  "compose.promptLabel": "Prompt",
+  "compose.projectLabel": "Project",
+  "compose.modelLabel": "Model",
+  "compose.effortLabel": "Effort",
   "compose.promptHint": "Mô tả càng chi tiết, agent chạy càng đúng ý.",
   "compose.promptPlaceholder": "VD: Đọc README, sửa lỗi đăng nhập ở form login và viết test cho phần vừa sửa…",
   "compose.titleLabel": "Tiêu đề",

@@ -21,6 +21,7 @@
 
   "server.local": "Local",
   "server.thisComputer": "This computer",
+  "server.localSearchExtra": "may tinh nay this computer local may chu cuc bo",
   "server.notReady": "not ready",
   "server.state.starting": "Starting…",
   "server.state.auth": "Sign in required",
@@ -154,6 +155,10 @@
   "compose.titleNew": "New task",
   "compose.subtitleEdit": "Update the task's prompt, project, model, or effort.",
   "compose.subtitleNew": "Describe what needs to be done, choose a project, model, and effort, then save or run right away.",
+  "compose.promptLabel": "Prompt",
+  "compose.projectLabel": "Project",
+  "compose.modelLabel": "Model",
+  "compose.effortLabel": "Effort",
   "compose.promptHint": "The more detail you give, the better the agent follows your intent.",
   "compose.promptPlaceholder": "e.g. Read the README, fix the login form bug, and add tests for the fix…",
   "compose.titleLabel": "Title",

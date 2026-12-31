@@ -8,12 +8,21 @@ param(
 $ErrorActionPreference = "Stop"
 $pluginName = "opencode-kanban"
 $source = Join-Path $PSScriptRoot "plugin"
+if (-not $env:USERPROFILE) { throw "USERPROFILE is not set; cannot locate the OpenCode plugins folder." }
 $targetRoot = Join-Path $env:USERPROFILE ".config\opencode\plugins"
 $target = Join-Path $targetRoot $pluginName
+$staging = Join-Path $targetRoot ($pluginName + ".staging")
+$backup = Join-Path $targetRoot ($pluginName + ".old")
 
 if ($Uninstall) {
+  $removed = $false
   if (Test-Path $target) {
     Remove-Item -Recurse -Force $target
+    $removed = $true
+  }
+  if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+  if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
+  if ($removed) {
     Write-Host "Removed plugin from $target"
   } else {
     Write-Host "Plugin is not installed at $target"
@@ -21,26 +30,49 @@ if ($Uninstall) {
   exit 0
 }
 
-New-Item -ItemType Directory -Force -Path $target | Out-Null
+if (-not (Test-Path $source -PathType Container)) { throw "Missing source folder: $source" }
 
-# Copy only runtime files. README, tsconfig and this installer stay in the project.
-$files = @("plugin.toml", "package.json", "init.ts")
-foreach ($file in $files) {
+# Validate the runtime tree before touching an existing install.
+$required = @(
+  "plugin.toml",
+  "package.json",
+  "init.ts",
+  "lib\core.ts",
+  "locales\en.json",
+  "locales\vi.json"
+)
+foreach ($file in $required) {
   $from = Join-Path $source $file
-  if (-not (Test-Path $from)) { throw "Missing source file: $from" }
-  Copy-Item -Force $from (Join-Path $target $file)
+  if (-not (Test-Path $from -PathType Leaf)) { throw "Missing source file: $from" }
 }
 
-# Copy locale catalogs recursively into <target>\locales.
-$localesSource = Join-Path $source "locales"
-if (-not (Test-Path $localesSource)) { throw "Missing source folder: $localesSource" }
-$localesTarget = Join-Path $target "locales"
-if (Test-Path $localesTarget) { Remove-Item -Recurse -Force $localesTarget }
-Copy-Item -Recurse -Force $localesSource $localesTarget
+New-Item -ItemType Directory -Force -Path $targetRoot | Out-Null
 
-# Remove a stale init.js from an older install, if present.
-$stale = Join-Path $target "init.js"
-if (Test-Path $stale) { Remove-Item -Force $stale }
+# Stage the whole plugin/ folder (init.ts, plugin.toml, package.json, lib/, locales/
+# and anything else under plugin/), then swap it in wholesale. Replacing the target
+# instead of merging removes stale files from older installs (for example init.js,
+# or files dropped from lib/ and locales/).
+if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
+New-Item -ItemType Directory -Force -Path $staging | Out-Null
+try {
+  Get-ChildItem -LiteralPath $source -Force | Copy-Item -Destination $staging -Recurse -Force
+} catch {
+  if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+  throw
+}
+
+if (Test-Path $target) { Move-Item -LiteralPath $target -Destination $backup }
+try {
+  Move-Item -LiteralPath $staging -Destination $target
+} catch {
+  if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+  if ((Test-Path $backup) -and -not (Test-Path $target)) {
+    Move-Item -LiteralPath $backup -Destination $target
+  }
+  throw
+}
+if (Test-Path $backup) { Remove-Item -Recurse -Force $backup }
 
 Write-Host "Installed plugin '$pluginName' to:"
 Write-Host "  $target"
