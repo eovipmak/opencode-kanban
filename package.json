@@ -11,6 +11,7 @@
     "lint": "node scripts/lint.mjs",
     "test": "node --test tests",
     "verify": "npm run typecheck && npm run lint && npm test",
+    "release-notes": "node scripts/release-notes.mjs",
     "install-plugin": "powershell -NoProfile -ExecutionPolicy Bypass -File ./install.ps1"
   },
   "devDependencies": {

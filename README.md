@@ -134,16 +134,18 @@ opencode-kanban-plugin/
 ├── README.md
 ├── CHANGELOG.md            # release history, newest first
 ├── .gitignore
-├── package.json            # dev scripts (typecheck, lint, test, verify, install-plugin) + devDependencies
+├── package.json            # dev scripts (typecheck, lint, test, verify, release-notes, install-plugin) + devDependencies
 ├── package-lock.json
 ├── tsconfig.json           # extends @opencode/plugin/gui-experimental/tsconfig.json (extra strictness flags)
 ├── install.ps1             # installs / uninstalls the whole plugin/ folder into ~/.config/opencode/plugins
 ├── scripts/
-│   └── lint.mjs            # dependency-free static lint (markers, any, empty catch, i18n, versions)
+│   ├── lint.mjs            # dependency-free static lint (markers, any, empty catch, i18n, versions)
+│   └── release-notes.mjs   # prints one CHANGELOG.md section / lists versions for GitHub Releases
 ├── tests/                  # node:test suites + simulated host/server harness (run with native TS stripping)
 ├── .github/
 │   └── workflows/
-│       └── ci.yml          # CI: npm ci + npm run verify on ubuntu-latest with Node 26
+│       ├── ci.yml          # CI: npm ci + npm run verify on ubuntu-latest with Node 26
+│       └── release.yml     # GitHub Releases from CHANGELOG.md on v* tag pushes or workflow_dispatch
 └── plugin/                 # runtime folder copied as a whole by install.ps1
     ├── plugin.toml         # GUI plugin manifest (id, contract 1.22, capabilities, stores)
     ├── package.json        # plugin package name: opencode-kanban
@@ -182,6 +184,7 @@ npm run typecheck
 npm run lint
 npm test
 npm run verify         # typecheck + lint + test
+npm run release-notes 1.7.2   # print the CHANGELOG.md body for one version
 npm run install-plugin
 ```
 
@@ -190,6 +193,7 @@ npm run install-plugin
 - `npm test` — `node --test tests`: suites under `tests/*.test.ts`, including unit tests for `plugin/lib/core.js` and a simulated host/server harness that loads the plugin.
 - `npm run verify` — runs typecheck, lint and tests in sequence (the same command CI runs).
 - **CI** — `.github/workflows/ci.yml` runs `npm ci` and `npm run verify` on `ubuntu-latest` with Node 26 for every push and pull request.
+- **Release** — `.github/workflows/release.yml` publishes GitHub Releases straight from `CHANGELOG.md` using `gh release create` and the workflow `GITHUB_TOKEN` (`contents: write`, no personal token). On a `vX.Y.Z` tag push it checks that the tag matches `package.json`, extracts that section with `scripts/release-notes.mjs`, and creates the release (GitHub's auto-generated Source code archives stay attached). Manual `workflow_dispatch` accepts `versions` (`all` or a comma-separated list) and `legacy_target`: an existing tag is used as-is, the current package version targets the dispatched commit, and any other version targets `legacy_target`. To cut a new release, add the `CHANGELOG.md` section, bump versions, commit, then `git tag -a vX.Y.Z -m "vX.Y.Z"` and `git push origin vX.Y.Z` (SSH is enough; `gh` is not needed locally). To backfill the current entries (1.3.1–1.7.2), run the Release workflow from `main` with `versions=all` and the default `legacy_target` (the baseline commit), or push a `v1.7.2` tag on a commit that contains the workflow.
 
 ### Technical notes
 
