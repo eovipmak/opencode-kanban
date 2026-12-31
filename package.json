@@ -1,0 +1,14 @@
+{
+  "name": "opencode-kanban-plugin-dev",
+  "version": "1.7.1",
+  "private": true,
+  "description": "Dev tooling (typecheck) for the opencode-kanban OpenCode Desktop plugin.",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "install-plugin": "powershell -NoProfile -ExecutionPolicy Bypass -File ./install.ps1"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.7.0",
+    "typescript": "7.1.2"
+  }
+}

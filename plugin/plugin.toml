@@ -1,0 +1,13 @@
+id = "opencode-kanban"
+name = "Kanban"
+version = "1.7.1"
+contract = "1.22"
+entry = "init.ts"
+description = "Kanban cho OpenCode Desktop: dialog fullscreen cố định của host + thẻ Home, task theo project/model/effort, project đa máy chủ (local + SSH), thêm project bằng hộp thoại Open project gốc của OpenCode (Workspace.PickDirectoryAsync cho máy này, Layout.OpenProject cho server khác), hàng chờ theo project; dùng I18n/Toast/Models/Sessions/Dialog/Layout/Tabs/App của host."
+capabilities = ["server-write"]
+
+[[stores]]
+name = "tasks"
+
+[[stores]]
+name = "prefs"

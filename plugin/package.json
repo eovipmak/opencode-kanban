@@ -1,0 +1,6 @@
+{
+  "name": "opencode-kanban",
+  "version": "1.7.1",
+  "private": true,
+  "description": "Kanban board plugin for OpenCode Desktop: own window + Home card, tasks with project, model, effort, multi-server (local + SSH) projects, recent projects, per-project queue."
+}
