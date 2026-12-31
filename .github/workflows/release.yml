@@ -18,6 +18,8 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v4
         with:
           node-version: "26"
@@ -41,8 +43,28 @@ jobs:
             exit 0
           fi
 
+          previous="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          range="${previous:+$previous..}HEAD"
+
+          notes="$(mktemp)"
+          gh api --method POST "repos/${REPO}/releases/generate-notes" \
+            -f tag_name="$tag" \
+            -f target_commitish="$SHA" \
+            --jq .body | sed '/^\*\*Full Changelog\*\*:/d' > "$notes"
+
+          {
+            echo
+            echo "### Commits"
+            echo
+            git log --first-parent --format='- %s (%h)' "$range"
+            if [ -n "$previous" ]; then
+              echo
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${previous}...${tag}"
+            fi
+          } >> "$notes"
+
           gh release create "$tag" \
             --repo "$REPO" \
             --target "$SHA" \
             --title "$tag" \
-            --generate-notes
+            --notes-file "$notes"
