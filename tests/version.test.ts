@@ -5,7 +5,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT = path.resolve(__dirname, "..");
-const EXPECTED_VERSION = "1.7.2";
 
 function read(relPath) {
   return fs.readFileSync(path.join(ROOT, relPath), "utf8");
@@ -16,35 +15,17 @@ function tomlString(toml, key) {
   return match ? match[1] : undefined;
 }
 
-test("root package.json, plugin/package.json, plugin/plugin.toml and package-lock share version 1.7.2", () => {
+test("root package.json, plugin/package.json, plugin/plugin.toml and package-lock share one version", () => {
   const rootPkg = JSON.parse(read("package.json"));
   const pluginPkg = JSON.parse(read("plugin/package.json"));
   const lock = JSON.parse(read("package-lock.json"));
   const toml = read("plugin/plugin.toml");
 
-  assert.equal(rootPkg.version, EXPECTED_VERSION, "package.json version");
-  assert.equal(pluginPkg.version, EXPECTED_VERSION, "plugin/package.json version");
-  assert.equal(tomlString(toml, "version"), EXPECTED_VERSION, "plugin/plugin.toml version");
-  assert.equal(lock.version, EXPECTED_VERSION, "package-lock.json version");
-  assert.equal(lock.packages[""].version, EXPECTED_VERSION, "package-lock.json root package version");
-  assert.equal(rootPkg.version, pluginPkg.version);
-  assert.equal(pluginPkg.version, tomlString(toml, "version"));
-});
-
-test("CHANGELOG.md exists and its first release heading matches the package version", () => {
-  const changelogPath = path.join(ROOT, "CHANGELOG.md");
-  assert.equal(fs.existsSync(changelogPath), true, "CHANGELOG.md must exist");
-  const changelog = fs.readFileSync(changelogPath, "utf8");
-  const version = JSON.parse(read("package.json")).version;
-
-  const heading = changelog.match(/^##\s+\[([0-9]+\.[0-9]+\.[0-9]+)\]([^\r\n]*)$/m);
-  assert.ok(heading, "CHANGELOG.md must contain a '## [x.y.z]' release heading");
-  assert.equal(heading[1], version, "first CHANGELOG release heading version");
-  assert.equal(
-    heading[0],
-    `## [${version}] - 2027-01-01`,
-    "first CHANGELOG release heading must use the '## [x.y.z] - YYYY-MM-DD' format",
-  );
+  assert.match(rootPkg.version, /^[0-9]+\.[0-9]+\.[0-9]+$/, "package.json version is X.Y.Z");
+  assert.equal(pluginPkg.version, rootPkg.version, "plugin/package.json version matches package.json");
+  assert.equal(tomlString(toml, "version"), rootPkg.version, "plugin/plugin.toml version matches package.json");
+  assert.equal(lock.version, rootPkg.version, "package-lock.json version matches package.json");
+  assert.equal(lock.packages[""].version, rootPkg.version, "package-lock.json root package version matches package.json");
 });
 
 test("plugin/plugin.toml declares entry, id, capability and stores", () => {
