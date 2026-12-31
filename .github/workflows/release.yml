@@ -23,43 +23,69 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "26"
-      - name: Verify
-        run: |
-          npm ci
-          npm run verify
-      - name: Publish GitHub Release for this push
+      - name: Detect version bump
+        id: version
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
 
           version="$(node -p "require('./package.json').version")"
-          tag="v${version}-${SHA::7}"
+          previous=""
 
-          if gh release view "$tag" --repo "$REPO" > /dev/null 2>&1; then
-            echo "Release $tag already exists for $SHA; skipping"
+          if [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ] && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            previous="$(git show "${BEFORE}:package.json" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version" 2>/dev/null || true)"
+          elif git rev-parse --verify --quiet HEAD^ >/dev/null; then
+            previous="$(git show "HEAD^:package.json" 2>/dev/null | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8')).version" 2>/dev/null || true)"
+          fi
+
+          if [ "$version" = "$previous" ]; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "Version unchanged ($version); no release for this push."
             exit 0
           fi
 
-          previous="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
-          range="${previous:+$previous..}HEAD"
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Version changed: ${previous:-<none>} -> $version"
+      - name: Verify
+        if: steps.version.outputs.release == 'true'
+        run: |
+          npm ci
+          npm run verify
+      - name: Publish GitHub Release
+        if: steps.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          tag="v${VERSION}"
+          if gh release view "$tag" --repo "$REPO" > /dev/null 2>&1; then
+            echo "Release $tag already exists; skipping"
+            exit 0
+          fi
+
+          previous_tag="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
+          range="${previous_tag:+$previous_tag..}HEAD"
 
           notes="$(mktemp)"
           gh api --method POST "repos/${REPO}/releases/generate-notes" \
             -f tag_name="$tag" \
             -f target_commitish="$SHA" \
-            --jq .body | sed '/^\*\*Full Changelog\*\*:/d' > "$notes"
+            --jq .body | sed '/^\*\*Full Changelog\*\*/d' > "$notes"
 
           {
             echo
             echo "### Commits"
             echo
             git log --first-parent --format='- %s (%h)' "$range"
-            if [ -n "$previous" ]; then
+            if [ -n "$previous_tag" ]; then
               echo
-              echo "**Full Changelog**: https://github.com/${REPO}/compare/${previous}...${tag}"
+              echo "**Full Changelog**: https://github.com/${REPO}/compare/${previous_tag}...${tag}"
             fi
           } >> "$notes"
 

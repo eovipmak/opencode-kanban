@@ -4,8 +4,8 @@ Workspace-wide rules in `../../AGENTS.md` still apply; this file adds project-sp
 
 ## Release rule
 
-- **Every push to `main` is one release.** Direct `git push` commits and merged pull requests both trigger `.github/workflows/release.yml`. Do not create, move, or reuse tags or GitHub Releases by hand, and do not add a separate tag-push step.
-- The workflow tags the pushed commit `v<package.json version>-<7-char commit sha>` (for example `v1.7.2-5cc9465`), runs `npm ci && npm run verify`, and publishes the release with notes from the PRs/commits since the previous release plus GitHub's automatic Source code archives.
+- **A release happens when the version changes on `main`.** Every push to `main` (direct commit or merged pull request) triggers `.github/workflows/release.yml`, but it publishes a release only when `package.json` `version` differs from the previous `main` commit. Pushes without a version bump create no release.
+- To release a meaningful update, bump the version together in `package.json`, `plugin/package.json`, `plugin/plugin.toml` and `package-lock.json` (for example patch `1.7.3` for a small fix, minor `1.8.0` for a feature, major `2.0.0` for breaking changes), then commit and push to `main` (or merge the PR into `main`). Do not create, move, or reuse tags or GitHub Releases by hand.
+- The workflow runs `npm ci && npm run verify` when releasing, tags the commit `v<version>` (for example `v1.8.0`), and publishes notes from the PRs/commits since the previous release plus GitHub's automatic Source code archives.
 - Release notes live in GitHub Releases. Do not add a changelog file back to the repository.
-- Keep the base version in sync across `package.json`, `plugin/package.json`, `plugin/plugin.toml` and `package-lock.json` (enforced by `npm test` and `npm run lint`). Bump it only when a new base version is intended, then commit and push as usual; the push still produces the release.
-- A change is not finished until the push is on `main` and the Release workflow for that commit succeeds.
+- A change is not finished until it is pushed to `main` and, when it bumped the version, the Release workflow for that commit succeeds.

@@ -132,7 +132,7 @@ Uninstall: `.\install.ps1 -Uninstall`.
 ```text
 opencode-kanban-plugin/
 ├── README.md
-├── AGENTS.md               # project rules: every push to main is one release
+├── AGENTS.md               # project rules: clean version releases from main when version bumps
 ├── .gitignore
 ├── package.json            # dev scripts (typecheck, lint, test, verify, install-plugin) + devDependencies
 ├── package-lock.json
@@ -144,7 +144,7 @@ opencode-kanban-plugin/
 ├── .github/
 │   └── workflows/
 │       ├── ci.yml          # CI: npm ci + npm run verify on ubuntu-latest with Node 26
-│       └── release.yml     # Release: verify + GitHub Release for every push to main
+│       └── release.yml     # Release: verify + GitHub Release v<version> when a push to main bumps the version
 └── plugin/                 # runtime folder copied as a whole by install.ps1
     ├── plugin.toml         # GUI plugin manifest (id, contract 1.22, capabilities, stores)
     ├── package.json        # plugin package name: opencode-kanban
@@ -191,7 +191,7 @@ npm run install-plugin
 - `npm test` — `node --test tests`: suites under `tests/*.test.ts`, including unit tests for `plugin/lib/core.js` and a simulated host/server harness that loads the plugin.
 - `npm run verify` — runs typecheck, lint and tests in sequence (the same command CI runs).
 - **CI** — `.github/workflows/ci.yml` runs `npm ci` and `npm run verify` on `ubuntu-latest` with Node 26 for every push and pull request.
-- **Release rule** — every push to `main` is one release: direct commits pushed to `main` and merged pull requests both trigger `.github/workflows/release.yml`. The workflow runs `npm ci && npm run verify`, then creates a GitHub Release tagged `v<package.json version>-<7-char commit sha>` (for example `v1.7.2-5cc9465`) on the pushed commit using the workflow `GITHUB_TOKEN` (`contents: write`, no personal token) and `gh release create --notes-file`. Release notes list the commits since the previous release (first-parent; merged PRs appear too), keep GitHub-generated PR notes when present, and end with a full changelog compare link; GitHub's automatic Source code archives stay attached. Existing release for the same commit is skipped, so re-runs are safe. No tag push, no `gh` CLI and no separate changelog step are needed: commit and push to `main` (or merge a PR into `main`) and the release happens automatically. Pushes to other branches and unmerged PRs do not create releases. The old `CHANGELOG.md` entries were imported into releases `v1.3.1`–`v1.7.2`; the file was removed and release notes now live in GitHub Releases.
+- **Release rule** — a release happens when the version changes on `main`. Every push to `main` (direct commit or merged pull request) triggers `.github/workflows/release.yml`, which compares `package.json` `version` with the previous `main` commit: if unchanged, the workflow stops without releasing; if changed, it runs `npm ci && npm run verify` and creates a clean GitHub Release tagged `v<version>` (for example `v1.8.0`) on the pushed commit with the workflow `GITHUB_TOKEN` (`contents: write`, no personal token) and `gh release create --notes-file`. Release notes list the commits since the previous release (first-parent; merged PRs appear too), keep GitHub-generated PR notes when present, and end with a full changelog compare link; GitHub's automatic Source code archives stay attached. Existing release for the same version is skipped, so re-runs are safe. To release a meaningful update, bump the version together in `package.json`, `plugin/package.json`, `plugin/plugin.toml` and `package-lock.json` (patch for a small fix, minor for a feature, major for breaking changes), then commit and push to `main` or merge the PR into `main`. No tag push, no `gh` CLI and no separate changelog step are needed; pushes without a version bump and pushes to other branches do not create releases. The old `CHANGELOG.md` entries were imported into releases `v1.3.1`–`v1.7.2`; the file was removed and release notes now live in GitHub Releases.
 
 ### Technical notes
 
@@ -210,4 +210,4 @@ npm run install-plugin
 
 - Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`), `CHANGELOG.md` (later replaced by GitHub Releases) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
 - Verified with `npm run verify` (typecheck + lint + tests: unit tests for `plugin/lib/core.js` and the simulated host/server harness).
-- Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and every push to `main` after that is released automatically as `v<version>-<short sha>`.
+- Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and later releases use clean versions `v<version>` published automatically when a push to `main` bumps the version.
