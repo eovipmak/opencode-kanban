@@ -70,6 +70,9 @@
   "toast.task.startFailed": "Không chạy được task",
   "toast.task.stopRequested": "Đã gửi yêu cầu dừng",
   "toast.task.deleted": "Đã xoá task khỏi bảng",
+  "toast.task.cleared": "Đã xoá {{count}} task khỏi bảng",
+  "toast.task.cleared.one": "Đã xoá {{count}} task khỏi bảng",
+  "toast.task.cleared.other": "Đã xoá {{count}} task khỏi bảng",
   "toast.task.stopped": "Đã dừng task",
   "toast.task.done": "Task hoàn thành",
   "toast.task.failed": "Task thất bại",
@@ -110,6 +113,7 @@
   "action.stopTask": "Dừng task",
   "action.openSession": "Mở session",
   "action.editTask": "Sửa task",
+  "action.clearDone": "Xoá đã xong",
 
   "common.retry": "Thử lại",
   "common.back": "Quay lại",
@@ -121,6 +125,9 @@
   "delete.title": "Xoá task này?",
   "delete.hintRunning": "Session đang chạy sẽ được dừng trước khi xoá.",
   "delete.hintKept": "Session đã tạo (nếu có) vẫn được giữ lại.",
+  "delete.clearDoneConfirm": "Xoá {{count}} task đã hoàn thành hoặc thất bại khỏi bảng? Session vẫn được giữ lại.",
+  "delete.clearDoneConfirm.one": "Xoá {{count}} task đã hoàn thành hoặc thất bại khỏi bảng? Session vẫn được giữ lại.",
+  "delete.clearDoneConfirm.other": "Xoá {{count}} task đã hoàn thành hoặc thất bại khỏi bảng? Session vẫn được giữ lại.",
 
   "card.localServer": "Máy chủ cục bộ",
   "card.metaHelp": "{{server}} · {{directory}}\n{{provider}} / {{model}}{{variant}}",

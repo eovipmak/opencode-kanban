@@ -70,6 +70,9 @@
   "toast.task.startFailed": "Could not start task",
   "toast.task.stopRequested": "Stop requested",
   "toast.task.deleted": "Task deleted from board",
+  "toast.task.cleared": "Removed {{count}} tasks from the board",
+  "toast.task.cleared.one": "Removed {{count}} task from the board",
+  "toast.task.cleared.other": "Removed {{count}} tasks from the board",
   "toast.task.stopped": "Task stopped",
   "toast.task.done": "Task completed",
   "toast.task.failed": "Task failed",
@@ -110,6 +113,7 @@
   "action.stopTask": "Stop task",
   "action.openSession": "Open session",
   "action.editTask": "Edit task",
+  "action.clearDone": "Clear done",
 
   "common.retry": "Retry",
   "common.back": "Back",
@@ -121,6 +125,9 @@
   "delete.title": "Delete this task?",
   "delete.hintRunning": "The running session will be stopped before deleting.",
   "delete.hintKept": "Any created session will be kept.",
+  "delete.clearDoneConfirm": "Remove {{count}} completed or failed tasks from the board? Sessions are kept.",
+  "delete.clearDoneConfirm.one": "Remove {{count}} completed or failed task from the board? Sessions are kept.",
+  "delete.clearDoneConfirm.other": "Remove {{count}} completed or failed tasks from the board? Sessions are kept.",
 
   "card.localServer": "Local server",
   "card.metaHelp": "{{server}} · {{directory}}\n{{provider}} / {{model}}{{variant}}",

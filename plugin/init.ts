@@ -364,6 +364,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let serverQuery = "";
   let modelQuery = "";
   let pendingDelete = "";
+  let pendingClearDone = false;
   let homeCollapsed = false;
   /** Last Home directory/server, updated during slot render; renderKanban must not mutate it. */
   let homeDirectory = "";
@@ -486,6 +487,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function resetBoardUi() {
     modal = "";
     pendingDelete = "";
+    pendingClearDone = false;
     if (screen !== "board") {
       screen = "board";
       form.attempt++;
@@ -498,6 +500,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!(boardOpen && dialogIsOpen("board"))) {
       modal = "";
       pendingDelete = "";
+      pendingClearDone = false;
     }
     boardOpen = true;
     try {
@@ -1140,6 +1143,7 @@ module.exports = plugin.defineWindow((ctx) => {
     form.attempt++;
     form.error = "";
     pendingDelete = "";
+    pendingClearDone = false;
     bump();
   }
 
@@ -1156,6 +1160,7 @@ module.exports = plugin.defineWindow((ctx) => {
     form.attempt++;
     const attempt = form.attempt;
     pendingDelete = "";
+    pendingClearDone = false;
     titleEditor.SetText("");
     promptEditor.SetText("");
     bump();
@@ -1216,6 +1221,7 @@ module.exports = plugin.defineWindow((ctx) => {
     form.attempt++;
     const attempt = form.attempt;
     pendingDelete = "";
+    pendingClearDone = false;
     titleEditor.SetText(target.title);
     promptEditor.SetText(target.prompt);
     bump();
@@ -1479,6 +1485,7 @@ module.exports = plugin.defineWindow((ctx) => {
       filterProjectKey = key;
       screen = "board";
       pendingDelete = "";
+      pendingClearDone = false;
       bump();
       return;
     }
@@ -1768,7 +1775,25 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function askDelete(taskID: string) {
     pendingDelete = pendingDelete === taskID ? "" : taskID;
+    pendingClearDone = false;
     bump();
+  }
+
+  /** Removes the finished (done/failed) tasks the Done column currently shows; sessions are kept. */
+  function clearDoneTasks(items: KanbanTask[]) {
+    const ids = new Set(
+      items.filter((t) => t.status === "done" || t.status === "failed").map((t) => t.id),
+    );
+    pendingClearDone = false;
+    const before = getTasks();
+    const next = before.filter((t) => !ids.has(t.id));
+    const removed = before.length - next.length;
+    if (!removed) {
+      bump();
+      return;
+    }
+    setTasks(next);
+    notify("info", tr("toast.task.cleared", { count: removed }));
   }
 
   async function deleteTask(taskID: string) {
@@ -2723,6 +2748,50 @@ module.exports = plugin.defineWindow((ctx) => {
   ): UiNode {
     const sorted = list.slice().sort((a, b) => core.compareTasksInColumn(column.id, a, b));
     const cards: (UiNode | null)[] = [];
+    const isDoneColumn = column.id === "done";
+    if (isDoneColumn && pendingClearDone && sorted.length) {
+      cards.push(
+        ui.col(
+          {
+            key: "clear-done-confirm",
+            w: "full",
+            gap: 8,
+            pad: 10,
+            radius: 6,
+            fill: "bg-base",
+            border: "status-danger",
+            borderWidth: 0.5,
+          },
+          [
+            ui.text(tr("delete.clearDoneConfirm", { count: sorted.length }), {
+              key: "txt",
+              ...T_NOTE,
+              color: "text-muted",
+              wrap: true,
+            }),
+            ui.row({ key: "actions", w: "full", gap: 6, align: "center", justify: "end" }, [
+              ui.button({
+                key: "cancel-clear-done",
+                text: tr("common.cancel"),
+                size: "small",
+                variant: "ghost",
+                onPress: view.Handler(() => {
+                  pendingClearDone = false;
+                  bump();
+                }),
+              }),
+              ui.button({
+                key: "confirm-clear-done",
+                text: tr("action.clearDone"),
+                size: "small",
+                variant: "danger",
+                onPress: view.Handler(() => clearDoneTasks(sorted)),
+              }),
+            ]),
+          ],
+        ),
+      );
+    }
     if (!sorted.length) {
       const emptyText = filtered ? tr("column.filteredEmpty") : column.emptyText;
       cards.push(
@@ -2754,6 +2823,20 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text(column.title, { key: "title", ...T_HEADING, color: "text-chrome", noWrap: true }),
           ui.text(String(list.length), { key: "count", ...T_NOTE, color: "text-faint", tabular: true, noWrap: true }),
           ui.spacer({ key: "sp" }),
+          isDoneColumn && sorted.length
+            ? ui.iconButton({
+                key: "clear-done",
+                icon: "trash",
+                size: "small",
+                variant: "ghost-muted",
+                help: tr("action.clearDone"),
+                onPress: view.Handler(() => {
+                  pendingDelete = "";
+                  pendingClearDone = true;
+                  bump();
+                }),
+              })
+            : null,
         ]),
         ui.dropZone(
           {
@@ -3909,6 +3992,7 @@ module.exports = plugin.defineWindow((ctx) => {
       searchQuery,
       filterProjectKey,
       pendingDelete,
+      pendingClearDone ? 1 : 0,
       form.variant,
       modal,
       pickerFor,

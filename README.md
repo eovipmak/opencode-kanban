@@ -5,7 +5,7 @@ A GUI plugin for **OpenCode Desktop V2**: it adds a **fixed Kanban dialog** (ope
 - Plugin id: `opencode-kanban`
 - GUI contract: `1.22` (OpenCode Desktop 2.7.x)
 - Language: TypeScript, running directly inside OpenCode Desktop (no build step)
-- Localized UI following OpenCode's locale through the host `I18n` (`plugin/locales/en.json`, `plugin/locales/vi.json`; 191 keys per catalog, en/vi parity)
+- Localized UI following OpenCode's locale through the host `I18n` (`plugin/locales/en.json`, `plugin/locales/vi.json`; 198 keys per catalog, en/vi parity)
 - Required capability: `server-write` only (create sessions, send prompts, stop sessions) — the `windows` capability is no longer used
 
 > Repository documentation and code comments are in English. `plugin/locales/vi.json` remains the Vietnamese UI locale (product localization).
@@ -31,6 +31,7 @@ The UI closely follows how OpenCode Desktop lays out its own interface (referenc
 - **Four-column board**: To do → Queued → In progress → Done. Columns use a `surface-1` background; the column header has a colored dot + name + count. There is only **one** **+ New task** button, in the toolbar (no repeated `+` at the top of columns and no "create first task" button when the board is empty).
 - **Card**: title 13 medium, prompt excerpt 13 regular in muted (2 lines), meta line `project [· server] · model [· effort]` 12px faint (with a `server` icon when the task belongs to a remote server), status line (loader + label, "Waiting for project to be free" dot, "Done at HH:mm" via `I18n.Date`, red error text), row of `ghost-muted` 20px action icons; **Run** as a small `neutral` button.
 - **Delete confirmation** inline on the card (red border, Cancel / Delete buttons).
+- **Clear done**: the Done column header shows a small `ghost-muted` icon button while the column is not empty; clicking it shows an inline confirmation inside the column and then removes the done/failed tasks currently shown there (sessions are kept, the toast reports how many tasks were removed). Cancelling, switching to compose, changing the project filter or closing the board resets the confirmation.
 - **Notifications**: host `Toast.Show` (info / success / error, icon + duration); dock/taskbar badge via `App.SetBadge`; system notifications via `Notifications.Notify` + `App.Announce`.
 
 ### Task compose screen (inside the Kanban dialog)
@@ -151,7 +152,7 @@ opencode-kanban-plugin/
     ├── init.ts             # entry: plugin.defineWindow, logic + UI (ui.*, no JSX), host contributions
     ├── lib/
     │   └── core.js         # pure helpers (paths, text, models, tasks) - plain CJS local module via require("./lib/core.js")
-    └── locales/            # host I18n catalogs (191 keys each, en/vi parity)
+    └── locales/            # host I18n catalogs (198 keys each, en/vi parity)
         ├── en.json         # English UI
         └── vi.json         # Vietnamese UI (product localization)
 ```
@@ -170,7 +171,7 @@ opencode-kanban-plugin/
 - **Cache and loading**: projects keyed by `server + id`; models keyed by `server + directory`; `Models.Changed` refreshes the models of the project being composed. When `force` is false, in-flight loads are coalesced per cache key through `projectsPromises` / `modelsPromises` (a second caller awaits the same promise, and a loaded cache entry returns immediately); `force = true` always starts a fresh request, and generation counters (`projectLoadGeneration` / `modelLoadGeneration`) make sure late responses from older requests never overwrite newer state.
 - **Queue**: `core.hasBusyConflict` + `pathsOverlap` (lock on `server + path`, nested directories included, case-insensitive only for Windows-style paths; re-evaluated on task store changes, server reconnect/state changes, and after a task ends). `queueTask` is the single transition into the Queued column (used both for automatic queueing on a busy project and for dragging a card into Queued); `compareTasksInColumn` and `homeTaskOrder` share the ordering rules.
 - **State and lifecycle**: a single `bump()` signal (`changed.Fire()` / `changed.Version()`) replaces the old `catalogVersion`/`formVersion` counters; `ctx.Disposing` sets `disposed = true`, and async work, toasts, badge updates, reconciliation and queue processing check the flag so nothing touches the host after teardown. The Home context (`homeDirectory`/`homeServer`) is captured in the Home slot's render callback instead of being mutated inside `renderKanban`. Magic timings live in named constants at the top of `init.ts`. Task quick actions are shared by the Home rows and board cards via `quickTaskAction`.
-- **i18n**: every visible string goes through `tr(key, args)` → `I18n.T`, except the brand name "Kanban" and the command group "Kanban"; the catalogs `plugin/locales/en.json` + `vi.json` have 191 keys each with en↔vi parity (including plural `.one`/`.other` forms for a few count strings, the compose labels `compose.promptLabel`, `compose.projectLabel`, `compose.modelLabel`, `compose.effortLabel`, and `server.localSearchExtra`); `I18n.Changed` triggers a redraw + titlebar refresh.
+- **i18n**: every visible string goes through `tr(key, args)` → `I18n.T`, except the brand name "Kanban" and the command group "Kanban"; the catalogs `plugin/locales/en.json` + `vi.json` have 198 keys each with en↔vi parity (including plural `.one`/`.other` forms for a few count strings, the compose labels `compose.promptLabel`, `compose.projectLabel`, `compose.modelLabel`, `compose.effortLabel`, and `server.localSearchExtra`); `I18n.Changed` triggers a redraw + titlebar refresh.
 - **Storage**: host `Store` (`tasks`, `prefs`); `prefs` holds `lastProjectID`, `lastProjectServer`, `lastModelByProject`, `lastVariantByModel`.
 
 ## Development
@@ -208,6 +209,7 @@ npm run install-plugin
 
 ## Status
 
-- Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`), `CHANGELOG.md` (later replaced by GitHub Releases) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
+- Version `1.8.0` (2027-01-01) — feature release. **Added:** **Clear done** action in the Done column header (inline confirmation) that removes the done/failed tasks currently shown in that column and keeps their sessions; 7 new i18n keys (198 per catalog, en/vi parity) and an integration test. Contract stays at `1.22`.
+- Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
 - Verified with `npm run verify` (typecheck + lint + tests: unit tests for `plugin/lib/core.js` and the simulated host/server harness).
 - Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and later releases use clean versions `v<version>` published automatically when a push to `main` bumps the version.

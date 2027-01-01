@@ -1458,3 +1458,44 @@ test("home slot renders task rows in home order and its New task button opens co
     assert.ok(projectTexts.includes("Beta"), `home directory should preselect Beta, got ${JSON.stringify(projectTexts)}`);
   });
 });
+
+test("clear done removes completed and failed tasks from the Done column and keeps other tasks", async () => {
+  await withHarness({}, async (h) => {
+    h.setTasks([
+      makeTask({ id: "done-task", title: "Done work", status: "done", sessionID: "sess-done", finishedAt: BASE_TIME + 5 }),
+      makeTask({ id: "failed-task", title: "Failed work", status: "failed", sessionID: "sess-failed", error: "boom" }),
+      makeTask({ id: "todo-task", title: "Todo work", status: "todo" }),
+    ]);
+
+    h.commands.get("open").run();
+    let tree = h.renderDialog();
+    const clearButton = nodeByKey(tree, "clear-done");
+    assert.ok(clearButton, "Done column should offer a Clear done button");
+
+    press(clearButton);
+    tree = h.renderDialog();
+    assert.ok(nodeByKey(tree, "clear-done-confirm"), "clear done should ask for confirmation first");
+    assert.equal(h.getTasks().length, 3, "opening the confirmation must not remove tasks");
+
+    press(nodeByKey(tree, "cancel-clear-done"));
+    tree = h.renderDialog();
+    assert.equal(nodeByKey(tree, "clear-done-confirm"), null);
+    assert.equal(h.getTasks().length, 3, "cancel keeps every task");
+
+    press(nodeByKey(tree, "clear-done"));
+    tree = h.renderDialog();
+    press(nodeByKey(tree, "confirm-clear-done"));
+    await h.flush();
+
+    assert.deepEqual(
+      h.getTasks().map((t) => t.id),
+      ["todo-task"],
+      "only done and failed tasks are removed",
+    );
+    assert.equal(h.requests.filter((r) => r.url.endsWith("/interrupt")).length, 0, "finished sessions are kept");
+    assert.ok(
+      h.toasts.some((toast) => toast.title === "Removed 2 tasks from the board"),
+      "clear done toast shows the removed count",
+    );
+  });
+});
