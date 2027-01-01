@@ -49,11 +49,11 @@ function isPluralVariant(key) {
   return /\.(one|other)$/.test(key);
 }
 
-test("en.json and vi.json expose identical key sets (198 keys each)", (t) => {
+test("en.json and vi.json expose identical key sets (212 keys each)", (t) => {
   t.diagnostic(`en: ${enKeys.length} keys, vi: ${viKeys.length} keys`);
   assert.equal(enKeys.length, viKeys.length, "en and vi must have the same number of keys");
   assert.deepEqual([...enKeys].sort(), [...viKeys].sort(), "en and vi key sets differ");
-  assert.equal(enKeys.length, 198, "expected 198 catalog keys per locale");
+  assert.equal(enKeys.length, 212, "expected 212 catalog keys per locale");
 });
 
 test("every catalog value is a non-empty string", () => {

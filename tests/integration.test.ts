@@ -813,6 +813,9 @@ function createHarness(setupFn, options = {}) {
     get locale() {
       return locale;
     },
+    advanceClock(ms) {
+      clock += ms;
+    },
     setLocale(next) {
       locale = next;
       signals.localeChanged.fire({ id: next });
@@ -975,6 +978,17 @@ async function withHarness(options, fn) {
   }
   if (failure) throw failure;
   assert.deepEqual(h.errors, [], "plugin tasks or signal callbacks threw an unexpected error");
+}
+
+function selectSegment(node, value) {
+  assert.ok(node, "selectSegment(): expected a segmented control");
+  const handler = node.props && node.props.onChange;
+  assert.equal(
+    typeof handler,
+    "function",
+    `selectSegment(): node key=${node.props && node.props.key} has no onChange handler`,
+  );
+  handler({ kind: "change", value });
 }
 
 function pressRunButtonFor(tree, taskId) {
@@ -1497,5 +1511,131 @@ test("clear done removes completed and failed tasks from the Done column and kee
       h.toasts.some((toast) => toast.title === "Removed 2 tasks from the board"),
       "clear done toast shows the removed count",
     );
+  });
+});
+
+test("queued cards can be reordered up and down", async () => {
+  await withHarness({}, async (h) => {
+    h.setTasks([
+      makeTask({
+        id: "task-running",
+        title: "Running",
+        status: "doing",
+        sessionID: "sess-run",
+        startedAt: BASE_TIME,
+      }),
+      makeTask({
+        id: "task-a",
+        title: "Queue A",
+        status: "queued",
+        queuedAt: BASE_TIME + 10,
+        queueOrder: 1,
+      }),
+      makeTask({
+        id: "task-b",
+        title: "Queue B",
+        status: "queued",
+        queuedAt: BASE_TIME + 20,
+        queueOrder: 2,
+      }),
+    ]);
+
+    h.commands.get("open").run();
+    let tree = h.renderDialog();
+    const cardA = nodeByKey(tree, "task-a");
+    const cardB = nodeByKey(tree, "task-b");
+    assert.ok(cardA && cardB);
+    assert.equal(findNode(cardA, (n) => n.props.key === "queue-up"), null, "first queued card cannot move up");
+    assert.ok(findNode(cardA, (n) => n.props.key === "queue-down"));
+    assert.ok(findNode(cardB, (n) => n.props.key === "queue-up"));
+    assert.equal(findNode(cardB, (n) => n.props.key === "queue-down"), null, "last queued card cannot move down");
+
+    press(findNode(cardB, (n) => n.props.key === "queue-up"));
+    await h.flush();
+    const order = () =>
+      Object.fromEntries(
+        h
+          .getTasks()
+          .filter((t) => t.status === "queued")
+          .map((t) => [t.id, t.queueOrder]),
+      );
+    assert.deepEqual(order(), { "task-b": 1, "task-a": 2 }, "move up swaps the two queued tasks");
+
+    tree = h.renderDialog();
+    press(findNode(nodeByKey(tree, "task-b"), (n) => n.props.key === "queue-down"));
+    await h.flush();
+    assert.deepEqual(order(), { "task-a": 1, "task-b": 2 }, "move down restores the original order");
+  });
+});
+
+test("settings enable auto-retry and the retry budget is enforced", async () => {
+  await withHarness({ sessionOutcomes: { "sess-1": "failed", "sess-2": "failed" } }, async (h) => {
+    h.setTasks([makeTask({ id: "task-1", title: "Flaky task", status: "todo" })]);
+    h.commands.get("open").run();
+    let tree = h.renderDialog();
+    press(nodeByKey(tree, "settings"));
+    tree = h.renderDialog();
+    assert.ok(nodeByKey(tree, "settings-modal"), "settings modal should open");
+
+    selectSegment(nodeByKey(tree, "settings-retry"), "1");
+    assert.equal(h.stores.prefs.store.Get().autoRetryLimit, 1, "auto-retry setting is stored");
+    press(nodeByKey(tree, "modal-close"));
+    tree = h.renderDialog();
+    assert.equal(nodeByKey(tree, "settings-modal"), null, "settings modal should close");
+
+    pressRunButtonFor(tree, "task-1");
+    await h.flush();
+    h.runDelays();
+    await h.flush();
+
+    let task = h.getTasks().find((t) => t.id === "task-1");
+    assert.equal(task.status, "doing", "auto-retried task starts again");
+    assert.equal(task.retryCount, 1);
+    assert.equal(h.createdSessions.length, 2, "the retry creates a new session");
+    assert.notEqual(h.createdSessions[1].id, h.createdSessions[0].id);
+    assert.ok(
+      h.toasts.some((toast) => toast.title === "Retrying task (1/1)"),
+      "retry toast should be shown",
+    );
+
+    h.runDelays();
+    await h.flush();
+    task = h.getTasks().find((t) => t.id === "task-1");
+    assert.equal(task.status, "failed", "the task stays failed once the retry budget is exhausted");
+    assert.equal(task.retryCount, 1);
+    assert.equal(h.createdSessions.length, 2, "no further session is created after the budget is used");
+  });
+});
+
+test("task timeout interrupts the session and marks the task failed", async () => {
+  await withHarness({}, async (h) => {
+    h.setTasks([makeTask({ id: "task-1", title: "Long task", status: "todo" })]);
+    h.commands.get("open").run();
+    let tree = h.renderDialog();
+    press(nodeByKey(tree, "settings"));
+    tree = h.renderDialog();
+    selectSegment(nodeByKey(tree, "settings-timeout"), "5");
+    assert.equal(h.stores.prefs.store.Get().timeoutMinutes, 5, "timeout setting is stored");
+    press(nodeByKey(tree, "modal-close"));
+    tree = h.renderDialog();
+
+    pressRunButtonFor(tree, "task-1");
+    await h.flush();
+    let task = h.getTasks().find((t) => t.id === "task-1");
+    assert.equal(task.status, "doing");
+    assert.equal(task.timeoutMinutes, 5);
+
+    h.advanceClock(6 * 60 * 1000);
+    h.runDelays();
+    await h.flush();
+
+    task = h.getTasks().find((t) => t.id === "task-1");
+    assert.equal(task.status, "failed");
+    assert.match(task.error || "", /Timed out after 5 min/);
+    assert.ok(
+      h.requests.some((r) => r.method === "POST" && r.url === "/api/session/sess-1/interrupt"),
+      "the timed out session should be interrupted",
+    );
+    assert.equal(h.createdSessions.length, 1, "timeout does not create another session");
   });
 });

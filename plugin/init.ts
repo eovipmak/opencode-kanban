@@ -10,7 +10,7 @@ type Surface = "dialog" | "home";
 type Screen = "board" | "compose";
 type PickerFor = "form" | "filter";
 type ServerPickerMode = "add" | "browse";
-type ModalId = "" | "project" | "server" | "model";
+type ModalId = "" | "project" | "server" | "model" | "settings";
 type NoticeKind = "info" | "success" | "error";
 type TranslateArgs = Record<string, string | number>;
 type Translate = (key: string, args?: TranslateArgs) => string;
@@ -44,6 +44,9 @@ interface CoreLib {
     serverOf: (task: KanbanTask) => string,
   ): boolean;
   compareTasksInColumn(lane: LaneId, a: KanbanTask, b: KanbanTask): number;
+  compareQueued(a: KanbanTask, b: KanbanTask): number;
+  appendToQueue(tasks: KanbanTask[], id: string, now: number): KanbanTask[];
+  moveQueuedTask(tasks: KanbanTask[], id: string, delta: number): KanbanTask[] | null;
   homeTaskOrder(tasks: KanbanTask[]): KanbanTask[];
 }
 
@@ -86,6 +89,12 @@ interface KanbanTask {
   startedAt?: number;
   finishedAt?: number;
   queuedAt?: number;
+  /** Position among queued tasks (1-based); legacy queued tasks without it order by queuedAt. */
+  queueOrder?: number;
+  /** Automatic retries already used in the current failure streak. */
+  retryCount?: number;
+  /** Timeout in minutes captured when this run started (0/undefined = no timeout). */
+  timeoutMinutes?: number;
   createdAt: number;
   updatedAt: number;
   /** Whether the session has ever been seen running (prevents marking it "done" too early). */
@@ -98,6 +107,10 @@ interface Prefs {
   lastProjectServer: string;
   lastModelByProject: Record<string, string>;
   lastVariantByModel: Record<string, string>;
+  /** Automatic retries after a failed run (0 = off). */
+  autoRetryLimit: number;
+  /** Per-task timeout in minutes (0 = off). */
+  timeoutMinutes: number;
 }
 
 interface ProjectItem {
@@ -232,11 +245,16 @@ const RECONCILE_AFTER_CHANGE_DELAY_S = 1.2;
 const RECONCILE_SOON_DELAY_S = 0.8;
 const RECONCILE_NEXT_DELAY_S = 0.4;
 const RECONCILE_SAFETY_DELAY_S = 5;
+const AUTO_RETRY_OPTIONS = [0, 1, 2, 3];
+const TIMEOUT_OPTIONS_MIN = [0, 5, 15, 30, 60];
+const MINUTE_MS = 60_000;
 const DEFAULT_PREFS: Prefs = {
   lastProjectID: "",
   lastProjectServer: LOCAL_SERVER,
   lastModelByProject: {},
   lastVariantByModel: {},
+  autoRetryLimit: 0,
+  timeoutMinutes: 0,
 };
 
 const {
@@ -409,8 +427,14 @@ module.exports = plugin.defineWindow((ctx) => {
   function getPrefs(): Prefs {
     const raw = prefsStore.Get();
     if (!raw || typeof raw !== "object") {
-      return { lastProjectID: "", lastProjectServer: LOCAL_SERVER, lastModelByProject: {}, lastVariantByModel: {} };
+      return { ...DEFAULT_PREFS, lastModelByProject: {}, lastVariantByModel: {} };
     }
+    const autoRetryLimit =
+      typeof raw.autoRetryLimit === "number" && AUTO_RETRY_OPTIONS.includes(raw.autoRetryLimit) ? raw.autoRetryLimit : 0;
+    const timeoutMinutes =
+      typeof raw.timeoutMinutes === "number" && TIMEOUT_OPTIONS_MIN.includes(raw.timeoutMinutes)
+        ? raw.timeoutMinutes
+        : 0;
     return {
       lastProjectID: typeof raw.lastProjectID === "string" ? raw.lastProjectID : "",
       lastProjectServer:
@@ -419,12 +443,19 @@ module.exports = plugin.defineWindow((ctx) => {
         raw.lastModelByProject && typeof raw.lastModelByProject === "object" ? raw.lastModelByProject : {},
       lastVariantByModel:
         raw.lastVariantByModel && typeof raw.lastVariantByModel === "object" ? raw.lastVariantByModel : {},
+      autoRetryLimit,
+      timeoutMinutes,
     };
+  }
+
+  function updatePrefs(patch: Partial<Prefs>) {
+    prefsStore.Set({ ...getPrefs(), ...patch });
   }
 
   function savePrefs(project: ProjectItem, modelKey: string, variant: string) {
     const current = getPrefs();
     prefsStore.Set({
+      ...current,
       lastProjectID: project.id,
       lastProjectServer: project.server,
       lastModelByProject: { ...current.lastModelByProject, [project.key]: modelKey },
@@ -1347,6 +1378,13 @@ module.exports = plugin.defineWindow((ctx) => {
     bump();
   }
 
+  function openSettingsModal() {
+    modal = "settings";
+    pendingDelete = "";
+    pendingClearDone = false;
+    bump();
+  }
+
   function openProjectPicker(forWhat: PickerFor) {
     clearPendingPick();
     pickerFor = forWhat;
@@ -1561,14 +1599,46 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function queueTask(target: KanbanTask) {
-    if (target.status === "doing" || target.status === "queued") return;
-    const now = System.Now();
-    updateTask(target.id, (t) =>
-      t.status === "doing" || t.status === "queued"
-        ? t
-        : { ...t, status: "queued", queuedAt: now, error: undefined, finishedAt: undefined, updatedAt: now },
-    );
+    const current = getTasks().find((t) => t.id === target.id);
+    if (!current || current.status === "doing" || current.status === "queued") return;
+    setTasks(core.appendToQueue(getTasks(), target.id, System.Now()));
     notify("info", tr("toast.task.queued"), target.title);
+  }
+
+  function moveQueuedTask(taskID: string, delta: number) {
+    const next = core.moveQueuedTask(getTasks(), taskID, delta);
+    if (!next) return;
+    setTasks(next);
+    bump();
+  }
+
+  /** Re-queues a failed task when auto-retry is enabled and its retry budget is not exhausted. */
+  function autoRetryFailedTask(taskID: string): boolean {
+    const limit = getPrefs().autoRetryLimit;
+    if (limit <= 0) return false;
+    const target = getTasks().find((t) => t.id === taskID);
+    if (!target || target.status !== "failed") return false;
+    const used = target.retryCount ?? 0;
+    if (used >= limit) return false;
+    const now = System.Now();
+    const next = core.appendToQueue(getTasks(), taskID, now).map((t) =>
+      t.id === taskID
+        ? {
+            ...t,
+            retryCount: used + 1,
+            sessionID: undefined,
+            startedAt: undefined,
+            finishedAt: undefined,
+            timeoutMinutes: undefined,
+            seenRunning: false,
+            lastActiveAt: undefined,
+          }
+        : t,
+    );
+    setTasks(next);
+    notify("info", tr("toast.task.retrying", { count: used + 1, limit }), target.title);
+    processQueues();
+    return true;
   }
 
   function processQueues() {
@@ -1577,7 +1647,7 @@ module.exports = plugin.defineWindow((ctx) => {
     try {
       const queued = getTasks()
         .filter((t) => t.status === "queued")
-        .sort((a, b) => (a.queuedAt ?? a.updatedAt ?? 0) - (b.queuedAt ?? b.updatedAt ?? 0));
+        .sort((a, b) => core.compareQueued(a, b));
       const planned: Array<{ server: string; dir: string }> = [];
       for (const item of queued) {
         const serverKey = taskServer(item);
@@ -1598,7 +1668,9 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!target || target.status !== "queued") return;
     const now = System.Now();
     updateTask(taskID, (t) =>
-      t.status === "queued" ? { ...t, status: "todo", queuedAt: undefined, updatedAt: now } : t,
+      t.status === "queued"
+        ? { ...t, status: "todo", queuedAt: undefined, queueOrder: undefined, updatedAt: now }
+        : t,
     );
     notify("info", tr("toast.task.queueCancelled"), target.title);
   }
@@ -1620,7 +1692,9 @@ module.exports = plugin.defineWindow((ctx) => {
       if (!wasQueued) return;
       const now = System.Now();
       updateTask(taskID, (t) =>
-        t.status === "queued" ? { ...t, status: "todo", queuedAt: undefined, updatedAt: now } : t,
+        t.status === "queued"
+          ? { ...t, status: "todo", queuedAt: undefined, queueOrder: undefined, updatedAt: now }
+          : t,
       );
     };
 
@@ -1687,6 +1761,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
 
       const now = System.Now();
+      const timeoutMinutes = getPrefs().timeoutMinutes;
       updateTask(taskID, (t) => ({
         ...t,
         status: "doing",
@@ -1695,9 +1770,12 @@ module.exports = plugin.defineWindow((ctx) => {
         startedAt: now,
         finishedAt: undefined,
         queuedAt: undefined,
+        queueOrder: undefined,
         error: undefined,
         seenRunning: false,
         lastActiveAt: undefined,
+        retryCount: wasQueued ? (t.retryCount ?? 0) : 0,
+        timeoutMinutes: timeoutMinutes > 0 ? timeoutMinutes : undefined,
         updatedAt: now,
       }));
 
@@ -1733,11 +1811,13 @@ module.exports = plugin.defineWindow((ctx) => {
                 error: tr("task.error.promptFailed", { reason }),
                 finishedAt: failedAt,
                 queuedAt: undefined,
+                queueOrder: undefined,
+                timeoutMinutes: undefined,
                 updatedAt: failedAt,
               }
             : t,
         );
-        notify("error", tr("toast.prompt.sendFailed"), reason);
+        if (!autoRetryFailedTask(taskID)) notify("error", tr("toast.prompt.sendFailed"), reason);
         return;
       }
 
@@ -1848,7 +1928,15 @@ module.exports = plugin.defineWindow((ctx) => {
       updateTask(target.id, (t) =>
         t.status === "todo"
           ? t
-          : { ...t, status: "todo", queuedAt: undefined, error: undefined, finishedAt: undefined, updatedAt: now },
+          : {
+              ...t,
+              status: "todo",
+              queuedAt: undefined,
+              queueOrder: undefined,
+              error: undefined,
+              finishedAt: undefined,
+              updatedAt: now,
+            },
       );
       return;
     }
@@ -1856,7 +1944,15 @@ module.exports = plugin.defineWindow((ctx) => {
     updateTask(target.id, (t) =>
       t.status === "done"
         ? t
-        : { ...t, status: "done", queuedAt: undefined, error: undefined, finishedAt: now, updatedAt: now },
+        : {
+            ...t,
+            status: "done",
+            queuedAt: undefined,
+            queueOrder: undefined,
+            error: undefined,
+            finishedAt: now,
+            updatedAt: now,
+          },
     );
   }
 
@@ -1882,12 +1978,33 @@ module.exports = plugin.defineWindow((ctx) => {
       if (t.id !== taskID || t.status !== "doing" || t.sessionID !== sessionID) return t;
       finished =
         status === "todo"
-          ? { ...t, status, queuedAt: undefined, error: undefined, finishedAt: undefined, updatedAt: now }
-          : { ...t, status, queuedAt: undefined, error, finishedAt: now, updatedAt: now };
+          ? {
+              ...t,
+              status,
+              queuedAt: undefined,
+              queueOrder: undefined,
+              error: undefined,
+              finishedAt: undefined,
+              timeoutMinutes: undefined,
+              retryCount: 0,
+              updatedAt: now,
+            }
+          : {
+              ...t,
+              status,
+              queuedAt: undefined,
+              queueOrder: undefined,
+              error,
+              finishedAt: now,
+              timeoutMinutes: undefined,
+              retryCount: status === "done" ? 0 : (t.retryCount ?? 0),
+              updatedAt: now,
+            };
       return finished;
     });
     if (!finished) return;
     setTasks(next);
+    if (status === "failed" && autoRetryFailedTask(finished.id)) return;
 
     try {
       if (status === "todo") {
@@ -1957,6 +2074,25 @@ module.exports = plugin.defineWindow((ctx) => {
         const session = Sessions.Get(sid, serverKey) ?? null;
         const cur = getTasks().find((x) => x.id === item.id);
         if (!cur || cur.status !== "doing" || cur.sessionID !== sid) continue;
+
+        // Task timeout: stop the session and mark the task failed so the project queue can move on.
+        if (cur.timeoutMinutes && cur.startedAt && now - cur.startedAt >= cur.timeoutMinutes * MINUTE_MS) {
+          try {
+            await Server.RequestAsync(
+              "POST",
+              `/api/session/${Server.EncodeUri(sid)}/interrupt`,
+              undefined,
+              { server: serverKey },
+            );
+          } catch (err) {
+            console.warn("[kanban] failed to interrupt timed out session", err);
+          }
+          const latestAfterTimeout = getTasks().find((x) => x.id === item.id);
+          if (latestAfterTimeout && latestAfterTimeout.status === "doing" && latestAfterTimeout.sessionID === sid) {
+            finishTask(item.id, sid, "failed", tr("task.error.timeout", { minutes: cur.timeoutMinutes }));
+          }
+          continue;
+        }
 
         if (session && sessionIsRunning(session)) {
           if (!cur.seenRunning) {
@@ -2485,6 +2621,14 @@ module.exports = plugin.defineWindow((ctx) => {
           : null,
         ui.spacer({ key: "sp" }),
         ui.iconButton({
+          key: "settings",
+          icon: "settings-gear",
+          size: "normal",
+          variant: "ghost-muted",
+          help: tr("action.settings"),
+          onPress: view.Handler(() => openSettingsModal()),
+        }),
+        ui.iconButton({
           key: "refresh",
           icon: "refresh",
           size: "normal",
@@ -2504,7 +2648,13 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   }
 
-  function buildCard(view: View, opts: RenderOpts, item: KanbanTask, session: Session | null): UiNode {
+  function buildCard(
+    view: View,
+    opts: RenderOpts,
+    item: KanbanTask,
+    session: Session | null,
+    queue?: { index: number; count: number },
+  ): UiNode {
     // Delete confirmation inline on the card (Kanban is self-contained and does not open other host dialogs).
     if (pendingDelete === item.id) {
       return ui.col(
@@ -2649,7 +2799,45 @@ module.exports = plugin.defineWindow((ctx) => {
       );
     }
 
+    if ((item.retryCount ?? 0) > 0) {
+      footerLeft.push(
+        ui.text(tr("card.retryAttempt", { count: item.retryCount ?? 0 }), {
+          key: "retry-count",
+          ...T_NOTE,
+          color: "text-faint",
+          noWrap: true,
+          shrink: false,
+        }),
+      );
+    }
+
     const actions: (UiNode | null)[] = [];
+    if (item.status === "queued" && queue && queue.count > 1) {
+      if (queue.index > 0) {
+        actions.push(
+          ui.iconButton({
+            key: "queue-up",
+            icon: "arrow-up",
+            size: "small",
+            variant: "ghost-muted",
+            help: tr("card.moveQueueUp"),
+            onPress: view.Handler(() => moveQueuedTask(item.id, -1)),
+          }),
+        );
+      }
+      if (queue.index < queue.count - 1) {
+        actions.push(
+          ui.iconButton({
+            key: "queue-down",
+            icon: "arrow-down-to-line",
+            size: "small",
+            variant: "ghost-muted",
+            help: tr("card.moveQueueDown"),
+            onPress: view.Handler(() => moveQueuedTask(item.id, 1)),
+          }),
+        );
+      }
+    }
     const quick = quickTaskAction(item, "card");
     if (quick) {
       if (quick.key === "run") {
@@ -2802,7 +2990,9 @@ module.exports = plugin.defineWindow((ctx) => {
       );
     }
     for (const item of sorted) {
-      cards.push(buildCard(view, opts, item, live[item.id] ?? null));
+      const queue =
+        column.id === "queued" ? { index: sorted.indexOf(item), count: sorted.length } : undefined;
+      cards.push(buildCard(view, opts, item, live[item.id] ?? null, queue));
     }
 
     return ui.col(
@@ -3918,12 +4108,101 @@ module.exports = plugin.defineWindow((ctx) => {
     });
   }
 
+  function buildSettingsModal(view: View, maxH: number): UiNode {
+    const prefs = getPrefs();
+    const retryItems: UiSegmentedItem[] = AUTO_RETRY_OPTIONS.map((n) => ({
+      id: String(n),
+      label: n === 0 ? tr("settings.retryOff") : String(n),
+    }));
+    const timeoutItems: UiSegmentedItem[] = TIMEOUT_OPTIONS_MIN.map((n) => ({
+      id: String(n),
+      label: n === 0 ? tr("settings.timeoutOff") : tr("settings.timeoutMinutes", { count: n }),
+    }));
+    const settingBlock = (
+      key: string,
+      icon: IconName,
+      label: string,
+      hint: string,
+      control: UiNode,
+      dividerKey?: string,
+    ): UiNode[] => [
+      ui.col({ key, w: "full", gap: 8, px: 12, py: 10 }, [
+        ui.row({ key: "head", w: "full", align: "center", gap: 6 }, [
+          ui.icon(icon, { key: "ic", size: 16, color: "icon-weak", shrink: false }),
+          ui.text(label, { key: "label", ...T_LINE_MED, color: "text-chrome", noWrap: true }),
+        ]),
+        ui.text(hint, { key: "hint", ...T_NOTE, color: "text-faint", wrap: true }),
+        control,
+      ]),
+      ...(dividerKey ? [hairline(dividerKey)] : []),
+    ];
+    const body = ui.col(
+      {
+        key: "settings-body",
+        w: "full",
+        gap: 0,
+        radius: 8,
+        fill: "surface-1",
+        border: "border-weak",
+        borderWidth: 0.5,
+        clip: 8,
+      },
+      [
+        ...settingBlock(
+          "settings-retry-block",
+          "refresh",
+          tr("settings.retryLabel"),
+          tr("settings.retryHint"),
+          ui.segmented({
+            key: "settings-retry",
+            w: "full",
+            items: retryItems,
+            value: String(prefs.autoRetryLimit),
+            showLabels: true,
+            onChange: view.Handler((ev) => {
+              const value = Number(ev.value);
+              updatePrefs({ autoRetryLimit: AUTO_RETRY_OPTIONS.includes(value) ? value : 0 });
+              bump();
+            }),
+          }),
+          "settings-div",
+        ),
+        ...settingBlock(
+          "settings-timeout-block",
+          "clock",
+          tr("settings.timeoutLabel"),
+          tr("settings.timeoutHint"),
+          ui.segmented({
+            key: "settings-timeout",
+            w: "full",
+            items: timeoutItems,
+            value: String(prefs.timeoutMinutes),
+            showLabels: true,
+            onChange: view.Handler((ev) => {
+              const value = Number(ev.value);
+              updatePrefs({ timeoutMinutes: TIMEOUT_OPTIONS_MIN.includes(value) ? value : 0 });
+              bump();
+            }),
+          }),
+        ),
+      ],
+    );
+    return modalFrame(view, {
+      key: "settings-modal",
+      title: tr("settings.title"),
+      width: 460,
+      maxH,
+      children: [body],
+    });
+  }
+
   function buildModalOverlay(view: View): UiNode | null {
     if (!modal) return null;
     const maxH = 560;
     let card: UiNode;
     if (modal === "project") card = buildProjectModal(view, maxH);
     else if (modal === "server") card = buildServerModal(view, maxH);
+    else if (modal === "settings") card = buildSettingsModal(view, maxH);
     else card = buildModelModal(view, maxH);
     return ui.col(
       {

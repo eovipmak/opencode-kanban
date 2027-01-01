@@ -24,6 +24,9 @@ const {
   snapshotModel,
   normalizeModels,
   hasBusyConflict,
+  compareQueued,
+  appendToQueue,
+  moveQueuedTask,
   compareTasksInColumn,
   homeTaskOrder,
 } = core;
@@ -943,5 +946,67 @@ describe("homeTaskOrder", () => {
       task({ id: "todo", status: "todo", updatedAt: 2 }),
     ];
     assert.deepEqual(homeTaskOrder(withUnknown).map((x) => x.id), ["todo", "done", "unknown"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// queue ordering
+// ---------------------------------------------------------------------------
+
+describe("queue ordering helpers", () => {
+  const task = (over) => ({ id: "t", status: "queued", queuedAt: 0, updatedAt: 0, ...over });
+
+  test("compareQueued orders legacy tasks by queuedAt and explicit queueOrder numerically", () => {
+    const legacyLate = task({ id: "late", queuedAt: 200 });
+    const legacyEarly = task({ id: "early", queuedAt: 100 });
+    const ordered2 = task({ id: "o2", queueOrder: 2, queuedAt: 300 });
+    const ordered1 = task({ id: "o1", queueOrder: 1, queuedAt: 400 });
+
+    assert.deepEqual(
+      [ordered2, legacyLate, ordered1, legacyEarly].sort(compareQueued).map((t) => t.id),
+      ["early", "late", "o1", "o2"],
+      "legacy tasks come first, then explicit queueOrder",
+    );
+    assert.ok(compareTasksInColumn("queued", ordered1, ordered2) < 0);
+  });
+
+  test("appendToQueue appends at the end and normalizes existing queued tasks", () => {
+    const tasks = [
+      task({ id: "legacy", queuedAt: 100 }),
+      task({ id: "second", queueOrder: 1, queuedAt: 500 }),
+      { id: "target", status: "todo", updatedAt: 1, error: "old", finishedAt: 9 },
+    ];
+    const next = appendToQueue(tasks, "target", 900);
+    const byId = Object.fromEntries(next.map((t) => [t.id, t]));
+
+    assert.equal(byId.legacy.queueOrder, 1);
+    assert.equal(byId.second.queueOrder, 2);
+    assert.equal(byId.target.status, "queued");
+    assert.equal(byId.target.queueOrder, 3);
+    assert.equal(byId.target.queuedAt, 900);
+    assert.equal(byId.target.updatedAt, 900);
+    assert.equal(byId.target.error, undefined);
+    assert.equal(byId.target.finishedAt, undefined);
+  });
+
+  test("moveQueuedTask swaps positions and rejects out-of-range moves", () => {
+    const tasks = [
+      task({ id: "a", queueOrder: 1 }),
+      task({ id: "b", queueOrder: 2 }),
+      task({ id: "c", queueOrder: 3 }),
+      { id: "done", status: "done", queueOrder: 7 },
+    ];
+
+    const up = moveQueuedTask(tasks, "c", -1);
+    const order = (list) => Object.fromEntries(list.filter((t) => t.status === "queued").map((t) => [t.id, t.queueOrder]));
+    assert.deepEqual(order(up), { a: 1, c: 2, b: 3 });
+    assert.equal(up.find((t) => t.id === "done").queueOrder, undefined, "stale order is cleared off other lanes");
+
+    const down = moveQueuedTask(tasks, "a", 1);
+    assert.deepEqual(order(down), { b: 1, a: 2, c: 3 });
+    assert.equal(moveQueuedTask(tasks, "a", -1), null);
+    assert.equal(moveQueuedTask(tasks, "c", 1), null);
+    assert.equal(moveQueuedTask(tasks, "done", -1), null);
+    assert.equal(moveQueuedTask(tasks, "missing", 1), null);
   });
 });

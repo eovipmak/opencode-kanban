@@ -1,6 +1,6 @@
 id = "opencode-kanban"
 name = "Kanban"
-version = "1.8.0"
+version = "1.9.0"
 contract = "1.22"
 entry = "init.ts"
 description = "Kanban board for OpenCode Desktop: a fixed fullscreen host dialog + Home card, tasks by project/model/effort, multi-server (local + SSH) projects, adding projects through OpenCode's native Open project dialog (Workspace.PickDirectoryAsync for this machine, Layout.OpenProject for remote servers), and a per-project queue; uses the host's I18n/Toast/Models/Sessions/Dialog/Layout/Tabs/App services."

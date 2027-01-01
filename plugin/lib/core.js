@@ -232,9 +232,74 @@ module.exports = (() => {
     return false;
   }
 
+  function queuedRank(task) {
+    const hasOrder = typeof task.queueOrder === "number" && Number.isFinite(task.queueOrder);
+    const value = hasOrder ? task.queueOrder : (task.queuedAt ?? task.updatedAt ?? 0);
+    // Legacy queued tasks (no queueOrder) were queued earlier than any explicitly ordered task.
+    return { ordered: hasOrder ? 1 : 0, value };
+  }
+
+  function compareQueued(a, b) {
+    const ra = queuedRank(a);
+    const rb = queuedRank(b);
+    if (ra.ordered !== rb.ordered) return ra.ordered - rb.ordered;
+    return ra.value - rb.value;
+  }
+
+  /** Renumbers queued tasks 1..n in their current order and drops stale queueOrder from other lanes. */
+  function normalizeQueued(tasks) {
+    const queued = tasks.filter((t) => t.status === "queued").sort(compareQueued);
+    const order = new Map(queued.map((t, index) => [t.id, index + 1]));
+    return tasks.map((t) => {
+      if (t.status !== "queued") return t.queueOrder === undefined ? t : { ...t, queueOrder: undefined };
+      const next = order.get(t.id);
+      return t.queueOrder === next ? t : { ...t, queueOrder: next };
+    });
+  }
+
+  /** Transitions task `id` to queued at the end of the queue. */
+  function appendToQueue(tasks, id, now) {
+    const normalized = normalizeQueued(tasks);
+    const queuedCount = normalized.filter((t) => t.status === "queued" && t.id !== id).length;
+    return normalized.map((t) =>
+      t.id === id
+        ? {
+            ...t,
+            status: "queued",
+            queuedAt: now,
+            queueOrder: queuedCount + 1,
+            error: undefined,
+            finishedAt: undefined,
+            updatedAt: now,
+          }
+        : t,
+    );
+  }
+
+  /** Moves a queued task by `delta` positions; returns null when the move is not possible. */
+  function moveQueuedTask(tasks, id, delta) {
+    const queued = tasks
+      .filter((t) => t.status === "queued")
+      .sort(compareQueued)
+      .map((t) => t.id);
+    const index = queued.indexOf(id);
+    if (index < 0) return null;
+    const target = index + delta;
+    if (target < 0 || target >= queued.length || target === index) return null;
+    const swapped = queued[index];
+    queued[index] = queued[target];
+    queued[target] = swapped;
+    const order = new Map(queued.map((taskID, i) => [taskID, i + 1]));
+    return tasks.map((t) => {
+      if (t.status !== "queued") return t.queueOrder === undefined ? t : { ...t, queueOrder: undefined };
+      const next = order.get(t.id);
+      return t.queueOrder === next ? t : { ...t, queueOrder: next };
+    });
+  }
+
   function compareTasksInColumn(lane, a, b) {
     if (lane === "doing") return (a.startedAt ?? 0) - (b.startedAt ?? 0);
-    if (lane === "queued") return (a.queuedAt ?? a.updatedAt ?? 0) - (b.queuedAt ?? b.updatedAt ?? 0);
+    if (lane === "queued") return compareQueued(a, b);
     return (b.updatedAt || 0) - (a.updatedAt || 0);
   }
 
@@ -268,6 +333,10 @@ module.exports = (() => {
     snapshotModel,
     normalizeModels,
     hasBusyConflict,
+    compareQueued,
+    normalizeQueued,
+    appendToQueue,
+    moveQueuedTask,
     compareTasksInColumn,
     homeTaskOrder,
   };
