@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a problem with OpenCode Kanban
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please fill in as much as you can; the version
+        and reproduction steps help most.
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      description: Shown in the README badge and in plugin/plugin.toml
+      placeholder: "e.g. 1.9.1"
+    validations:
+      required: true
+  - type: input
+    id: opencode-version
+    attributes:
+      label: OpenCode Desktop version
+      placeholder: "e.g. 2.7.x"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Paste any error text or attach screenshots. Remove private paths, prompts, or tokens first.

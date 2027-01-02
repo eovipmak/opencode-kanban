@@ -1,0 +1,37 @@
+name: Feature request
+description: Suggest an idea for OpenCode Kanban
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Feature ideas are welcome, especially from real workflows. Describe
+        the problem first; the proposed solution can be rough.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: What are you trying to do, and where does the plugin fall short today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How would you like it to work?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or workarounds
+      description: How do you handle this today, if at all?
+  - type: dropdown
+    id: willing
+    attributes:
+      label: Would you be willing to help implement or test this?
+      options:
+        - Yes, I can implement it
+        - Yes, I can test it
+        - Not right now
