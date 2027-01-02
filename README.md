@@ -1,14 +1,31 @@
+**English** · [Tiếng Việt](README.vi.md)
+
 # OpenCode Kanban Plugin
+
+[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.0-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![GUI contract](https://img.shields.io/badge/contract-1.22-brightgreen?style=flat-square)](docs/architecture.md#host-contract)
+[![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)](plugin/plugin.toml)
+[![Node](https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square)](https://nodejs.org/)
+[![Locales](https://img.shields.io/badge/locales-en%20%7C%20vi-blueviolet?style=flat-square)](plugin/locales/en.json)
 
 A GUI plugin for **OpenCode Desktop V2**: it adds a **fixed Kanban dialog** (opens fullscreen inside the OpenCode window, not a free-floating secondary window) and a compact **Kanban card on the Home page** for creating and running tasks by **project** (this machine or another SSH server), **model**, **effort (variant)** and **prompt**.
 
-- Plugin id: `opencode-kanban`
-- GUI contract: `1.22` (OpenCode Desktop 2.7.x)
-- Language: TypeScript, running directly inside OpenCode Desktop (no build step)
-- Localized UI following OpenCode's locale through the host `I18n` (`plugin/locales/en.json`, `plugin/locales/vi.json`; 212 keys per catalog, en/vi parity)
-- Required capability: `server-write` only (create sessions, send prompts, stop sessions) — the `windows` capability is no longer used
+| Field | Value |
+| :--- | :---: |
+| Plugin id | `opencode-kanban` |
+| Version | `1.9.0` |
+| Prompt version | `1.9.0` |
+| GUI contract | `1.22` (OpenCode Desktop 2.7.x) |
+| Capability | `server-write` only |
+| Runtime | TypeScript entry + plain CommonJS local modules, no build step |
+| UI locales | `en`, `vi` (212 keys per catalog, parity) |
 
-> Repository documentation and code comments are in English. `plugin/locales/vi.json` remains the Vietnamese UI locale (product localization).
+> [!IMPORTANT]
+> The plugin only requires the `server-write` capability (create sessions, send prompts, stop sessions). The `windows` capability is no longer used.
+
+> [!NOTE]
+> Repository documentation and code comments are in English; each document has a Vietnamese companion (`README.vi.md`, `docs/*.vi.md`, `CONTRIBUTORS.vi.md`). `plugin/locales/vi.json` remains the Vietnamese UI locale (product localization).
 
 ## UI following OpenCode's design system
 
@@ -55,7 +72,7 @@ The pickers are **overlays contained inside the Kanban dialog** (`modal-layer` p
   1. Modal header: title "Select project" (or "Filter by project"), counter `filtered/total`, `×` close button.
   2. Search field (`Search projects…`), filtering by name, path or server name across all servers (or within the server currently in view).
   3. **+ Add project** row at the top of the panel → opens the **server picker** modal (inside the same dialog).
-  4. Flat project list, each row: 24px letter tile (host avatar tokens) + project name + [server badge via `ui.badge`] + path + checkmark if selected.
+  4. Flat project list, each row: 24px letter tile (host avatar tokens) + project name + server badge via `ui.badge` + path + checkmark if selected.
      - Sorted by most recent activity as recorded by the server itself (`time.active` / `time.updated` of `/api/project`, i.e. `updatedAt`), newest first, then by name; gathered from every server, each project once — the plugin does not keep its own "recent" list.
      - Filter mode adds an **All projects** row at the top of the list.
   5. **Other projects** row at the bottom of the list (when not searching) → opens the **server picker** modal in project-browse mode.
@@ -113,7 +130,7 @@ The pickers are **overlays contained inside the Kanban dialog** (`modal-layer` p
 ### Task statuses
 
 | `status` | Column shown | Meaning |
-|---|---|---|
+| :---: | :---: | :--- |
 | `todo` | To do | Not started, or stopped / un-queued |
 | `queued` | Queued | Queued waiting for the project to be free, no session yet |
 | `doing` | In progress | Session created and prompt sent; being tracked |
@@ -122,11 +139,14 @@ The pickers are **overlays contained inside the Kanban dialog** (`modal-layer` p
 
 ## Installation
 
+> [!TIP]
+> The installer copies the whole `plugin/` folder and replaces the installed copy wholesale, so stale files from older versions are removed automatically.
+
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The script copies the whole `plugin/` folder (`plugin.toml`, `package.json`, `init.ts`, `lib/core.js`, `locales/` and anything else under `plugin/`) into `%USERPROFILE%\.config\opencode\plugins\opencode-kanban\`. It stages the copy and replaces the target folder wholesale, so files that no longer exist in the source (such as a stale `init.js`, or files removed from `lib/` or `locales/`) are deleted instead of lingering.
+The script copies the whole `plugin/` folder (`plugin.toml`, `package.json`, `init.ts`, every `lib/*.js` module, `locales/` and anything else under `plugin/`) into `%USERPROFILE%\.config\opencode\plugins\opencode-kanban\`. It stages the copy and replaces the target folder wholesale, so files that no longer exist in the source are deleted instead of lingering.
 
 Then in **OpenCode Desktop → Settings → Extensions → Plugins**: enable **Kanban** and approve the `server-write` capability (changing files will ask for confirmation again).
 
@@ -136,51 +156,85 @@ Uninstall: `.\install.ps1 -Uninstall`.
 
 ```text
 opencode-kanban-plugin/
-├── README.md
-├── AGENTS.md               # project rules: clean version releases from main when version bumps
+├── README.md                 # English README (default)
+├── README.vi.md              # Vietnamese README
+├── CONTRIBUTORS.md           # contributors, contributing guide and credits (English)
+├── CONTRIBUTORS.vi.md        # contributors, contributing guide and credits (Vietnamese)
+├── AGENTS.md                 # repository rules for agents (release, modules, docs, verification)
+├── docs/
+│   ├── architecture.md       # runtime architecture, host APIs and data flow (English)
+│   ├── architecture.vi.md    # runtime architecture, host APIs and data flow (Vietnamese)
+│   ├── development.md        # development, lint, CI and release rules (English)
+│   └── development.vi.md     # development, lint, CI and release rules (Vietnamese)
 ├── .gitignore
-├── package.json            # dev scripts (typecheck, lint, test, verify, install-plugin) + devDependencies
+├── package.json              # dev scripts (typecheck, lint, test, verify, install-plugin) + devDependencies
 ├── package-lock.json
-├── tsconfig.json           # extends @opencode/plugin/gui-experimental/tsconfig.json (extra strictness flags)
-├── install.ps1             # installs / uninstalls the whole plugin/ folder into ~/.config/opencode/plugins
+├── tsconfig.json             # extends @opencode/plugin/gui-experimental/tsconfig.json (extra strictness flags)
+├── install.ps1               # installs / uninstalls the whole plugin/ folder into ~/.config/opencode/plugins
 ├── scripts/
-│   └── lint.mjs            # dependency-free static lint (markers, any, empty catch, i18n, versions)
-├── tests/                  # node:test suites + simulated host/server harness (run with native TS stripping)
+│   └── lint.mjs              # dependency-free static lint (markers, any, empty catch, i18n, versions, docs, runtime manifest)
+├── tests/                    # node:test suites + simulated host/server harness (run with native TS stripping)
 ├── .github/
 │   └── workflows/
-│       ├── ci.yml          # CI: npm ci + npm run verify on ubuntu-latest with Node 26
-│       └── release.yml     # Release: verify + GitHub Release v<version> when a push to main bumps the version
-└── plugin/                 # runtime folder copied as a whole by install.ps1
-    ├── plugin.toml         # GUI plugin manifest (id, contract 1.22, capabilities, stores)
-    ├── package.json        # plugin package name: opencode-kanban
-    ├── init.ts             # entry: plugin.defineWindow, logic + UI (ui.*, no JSX), host contributions
-    ├── lib/
-    │   └── core.js         # pure helpers (paths, text, models, tasks) - plain CJS local module via require("./lib/core.js")
-    └── locales/            # host I18n catalogs (212 keys each, en/vi parity)
-        ├── en.json         # English UI
-        └── vi.json         # Vietnamese UI (product localization)
+│       ├── ci.yml            # CI: npm ci + npm run verify on ubuntu-latest with Node 26
+│       └── release.yml       # Release: verify + GitHub Release v<version> when a push to main bumps the version
+└── plugin/                   # runtime folder copied as a whole by install.ps1
+    ├── plugin.toml           # GUI plugin manifest (id, contract 1.22, capabilities, stores)
+    ├── package.json          # plugin package name: opencode-kanban
+    ├── init.ts               # CommonJS window entry: state, handlers, contributions and wiring
+    ├── lib/                  # plain CommonJS runtime modules loaded via require("./lib/*.js")
+    │   ├── core.js           # compatibility facade aggregating pure helpers
+    │   ├── paths.js          # path canonicalization, overlap lock helpers and /api/location parsing
+    │   ├── text.js           # fold, initials, title derivation and preview truncation
+    │   ├── models.js         # model/variant keys, normalization, snapshot and selection
+    │   ├── tasks.js          # task ordering, queue helpers and queued start planning
+    │   ├── schema.js         # shared constants, limits and timings
+    │   ├── settings.js       # settings descriptors and option labels
+    │   ├── prefs.js          # prefs defaults, normalization and save helpers
+    │   ├── format.js         # HTTP error formatting and server state labels
+    │   ├── http.js           # host Server transport wrapper and API URLs
+    │   ├── session-api.js    # session create/prompt/interrupt/read endpoints
+    │   ├── catalog-api.js    # project/location/model endpoints
+    │   ├── catalog.js        # server/project/model cache, coalesced loads and generation guards
+    │   ├── native-pick.js    # remote Layout.OpenProject draft-tab tracking controller
+    │   ├── ui-kit.js         # shared typography, tiles and task display formatting
+    │   ├── ui-home.js        # Home page Kanban card builders
+    │   ├── ui-board.js       # fullscreen board builders
+    │   ├── ui-compose.js     # task compose/edit screen builders
+    │   └── ui-modals.js      # project/server/model/settings overlay builders
+    └── locales/              # host I18n catalogs (212 keys each, en/vi parity)
+        ├── en.json           # English UI
+        └── vi.json           # Vietnamese UI (product localization)
 ```
 
 ## Architecture
 
-- **Window half entry**: `plugin/init.ts` uses the CommonJS entry style of OpenCode's built-in GUI plugins (`require("@opencode/plugin")`, `require("@opencode/ui")`, `module.exports = plugin.defineWindow(...)`) and exports `plugin.defineWindow(...)`, uses `ui.*` and `ctx.services` (`Server`, `Servers`, `Sessions`, `Models`, `Store`, `Tabs`, `Notifications`, `Dialog`, `Layout`, `Workspace`, `System`, `Toast`, `I18n`, `App`). Pure helpers live in `plugin/lib/core.js`, a dependency-free CommonJS local module loaded from `init.ts` with `const core = require("./lib/core.js") as CoreLib;` (hosts load local plugin modules relative to the entry file), so the runtime folder must include `lib/` next to `init.ts` — `install.ps1` copies the whole `plugin/` tree.
-- **Pure helpers (`plugin/lib/core.js`)**: plain JavaScript CommonJS module (no TypeScript syntax, so any host runtime can load it). Path normalization shared by picker matching, local project add and the queue lock (`canonicalPath`, `samePath`, `pathsOverlap`, `leafName`, `parseApiLocation`); text helpers (`fold`, `initialOf`, `deriveTitle`, `previewText`); model helpers (`modelKeyOf`, `projectKeyOf`, `modelCacheKey`, `variantLabel`, `snapshotModel` — renamed from `stripModel`, `normalizeModels`); task helpers (`hasBusyConflict`, `compareQueued`, `appendToQueue`, `moveQueuedTask`, `compareTasksInColumn`, `homeTaskOrder`). They are deterministic, have no host dependencies and are unit-tested directly in `tests/`.
-- **Host contributions**: `AddDialog` (id `board`, size `fullscreen`, `onDismiss`), `AddSlot` at `home.main`, `AddTitlebarItem` (Kanban pill, `pressed` follows dialog state), 2 `AddCommand` (open Kanban / create new task, command group `Kanban`; the open command also registers slash `/kanban`). `AddWindow`/`Windows` are no longer used.
-- **Kanban dialog**: only 2 base screens: the Kanban board (header `ui.dialogHeader` + close button + toolbar + 4 columns) and compose/edit task (back + title + close button + footer). When a project / server / model picker opens, the plugin draws a **modal overlay inside the Kanban dialog itself** (`buildModalOverlay` → `modal-layer` pinned to the 4 dialog edges + `project-modal` / `server-modal` / `model-modal`, `modal` state: `"" | "project" | "server" | "model" | "settings"`). The base screen keeps rendering behind it. Choosing a project in the picker sets `modal = ""` (`chooseProject`), closing the overlay; opening compose (new or edit) also clears any open modal.
-- **Adding projects**: project modal → server modal. The **local** server calls `Workspace.PickDirectoryAsync`, then `GET /api/location?location[directory]=…` + re-reads `/api/project` to select the real project (the dialog stays open; the `folder.*` i18n keys are used for this local flow). **Remote** servers close the Kanban dialog and call `Layout.OpenProject(serverKey, "Open project")` so OpenCode opens its native **Open project** dialog (pick folder → host registers the project + opens a draft tab). The plugin catches the tab/server/route signal as soon as the host opens the draft tab, **closes the new draft tab + `Tabs.Focus` back to the previous tab** so no jarring "new session" appears, matches the draft directory against `/api/project`, and reopens the Kanban dialog with that project selected. No self-drawn folder picker, no `/api/fs/list` calls, no `prefs.addedProjects`/`reconcileAddedProjects()`.
-- **Server API** (every request carries `options.server`): `GET /api/project`, `GET /api/location` (registers a local project when a folder is picked), `GET /api/model?location[directory]=…`, `GET /api/model/default`, `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/{id}` (only reads `outcome` after the session stops), `POST /api/session/{id}/interrupt`. No calls to `/api/provider`, `/api/session/active` or `/api/fs/list`.
-- **Host services/components used**: `Dialog` + `ui.dialogHeader` (fixed Kanban dialog + modal overlay), `Layout.OpenProject` (native Open project dialog for remote servers), `Tabs.List/Open/Close/Focus/Changed` (detecting the draft tab the host opens after a folder pick, closing it and restoring the old tab, opening sessions), `Models.Get/Changed` (model/provider names, refreshed when the catalog changes), `Sessions.Get/Changed` (live state, `Sessions.SetOwner` badge), `Servers.Health` + `ui.serverIndicator`, `Workspace.PickDirectoryAsync` (this machine), `ui.badge`, `ui.divider`, `ui.virtualList`, `Toast.Show` (short notices), `Notifications.Notify` + `App.Announce` + `App.SetBadge`, `System.RandomId/Now` (task ids, timestamps), `Server.EncodeUri` (parameter encoding), `I18n.T/Date` + `locales/*.json` (strings and times). Host calls that can fail (`Dialog.Open`/`Close`/`IsOpen`, `Tabs.Open`, etc.) are wrapped in `try`/`catch` and log through `console.warn`.
-- **Why `Layout.OpenProject` for remote servers**: it is the API the host itself uses for "Add project" — the Open project dialog is drawn by OpenCode (fixed in the main window, identical to the real UI) instead of rebuilding the folder tree/path bar. The API returns no callback/selected folder and always opens a draft tab + switches server, so the plugin uses that draft tab to learn the chosen directory, then closes the new draft tab and restores the old tab before reopening Kanban.
-- **Server list**: `Servers.List()` / `Servers.Changed` / `Servers.Health(key)`; `/api/project` is only requested for servers with `state === "ready"`; servers that are not ready show their state in the server picker and can still be selected to view cached projects. The `servers` capability is not needed.
-- **Cache and loading**: projects keyed by `server + id`; models keyed by `server + directory`; `Models.Changed` refreshes the models of the project being composed. When `force` is false, in-flight loads are coalesced per cache key through `projectsPromises` / `modelsPromises` (a second caller awaits the same promise, and a loaded cache entry returns immediately); `force = true` always starts a fresh request, and generation counters (`projectLoadGeneration` / `modelLoadGeneration`) make sure late responses from older requests never overwrite newer state.
-- **Queue**: `core.hasBusyConflict` + `pathsOverlap` (lock on `server + path`, nested directories included, case-insensitive only for Windows-style paths; re-evaluated on task store changes, server reconnect/state changes, and after a task ends). `queueTask` is the single transition into the Queued column (used both for automatic queueing on a busy project and for dragging a card into Queued; it appends with `core.appendToQueue`); `core.moveQueuedTask` swaps queued positions (card up/down buttons), and `core.compareQueued` / `compareTasksInColumn` / `homeTaskOrder` share the ordering rules.
-- **State and lifecycle**: a single `bump()` signal (`changed.Fire()` / `changed.Version()`) replaces the old `catalogVersion`/`formVersion` counters; `ctx.Disposing` sets `disposed = true`, and async work, toasts, badge updates, reconciliation and queue processing check the flag so nothing touches the host after teardown. The Home context (`homeDirectory`/`homeServer`) is captured in the Home slot's render callback instead of being mutated inside `renderKanban`. Magic timings live in named constants at the top of `init.ts`. Task quick actions are shared by the Home rows and board cards via `quickTaskAction`.
-- **i18n**: every visible string goes through `tr(key, args)` → `I18n.T`, except the brand name "Kanban" and the command group "Kanban"; the catalogs `plugin/locales/en.json` + `vi.json` have 212 keys each with en↔vi parity (including plural `.one`/`.other` forms for a few count strings, the compose labels `compose.promptLabel`, `compose.projectLabel`, `compose.modelLabel`, `compose.effortLabel`, and `server.localSearchExtra`); `I18n.Changed` triggers a redraw + titlebar refresh.
-- **Storage**: host `Store` (`tasks`, `prefs`); `prefs` holds `lastProjectID`, `lastProjectServer`, `lastModelByProject`, `lastVariantByModel`, `autoRetryLimit`, `timeoutMinutes`.
+`plugin/init.ts` is the CommonJS window entry (`plugin.defineWindow`, `require("@opencode/plugin")`, `require("@opencode/ui")`). It keeps state, orchestration and host wiring; pure helpers, HTTP/session APIs, catalog caching, native project picking and UI builders live in focused plain CommonJS modules under `plugin/lib/` so the host can load them with relative `require("./lib/...")` calls. See [docs/architecture.md](docs/architecture.md) for the full architecture reference.
+
+<details>
+<summary>Host APIs and services reference</summary>
+
+| Area | Host APIs / services |
+| :--- | :--- |
+| Dialog & overlays | `ctx.AddDialog` (`board`, `fullscreen`), `Dialog.Open/Close/IsOpen`, `ui.dialogHeader`, `ui.listbox`, `ui.virtualList` |
+| Home & titlebar | `ctx.AddSlot` (`home-kanban` at `home.main`), `ctx.AddTitlebarItem` (`toggle`), `ctx.AddCommand` (`open`, `new-task`) |
+| Projects | `Servers.List/Changed/Health`, `Server.RequestAsync`, `Server.EncodeUri`, `Workspace.PickDirectoryAsync`, `Layout.OpenProject` |
+| Sessions | `Sessions.Get/Changed/SetOwner/Routed`, `Tabs.List/Open/Close/Focus/Changed`, `App.RouteChanged` |
+| Models | `Models.Get/Changed`, `/api/model`, `/api/model/default`, `/api/project`, `/api/location` |
+| Notifications | `Toast.Show`, `Notifications.Notify`, `App.Announce`, `App.SetBadge` |
+| State & i18n | `Store.Value` (`tasks`, `prefs`), `ctx.CreateSignal`, `ctx.CreateEditor`, `I18n.T/Date/Changed`, `locales/*.json` |
+| System | `System.Now/RandomId`, `Server.CanWrite`, `Servers.Current`, `ctx.Disposing` |
+
+Server API endpoints used: `GET /api/project`, `GET /api/location`, `GET /api/model`, `GET /api/model/default`, `POST /api/session`, `POST /api/session/{id}/prompt`, `GET /api/session/{id}` (only after a session stops), `POST /api/session/{id}/interrupt`. No calls to `/api/provider`, `/api/session/active` or `/api/fs/list`.
+
+</details>
 
 ## Development
 
 Requires Node `>= 22.18` (the project is developed on Node 26): tests run TypeScript files directly via Node's native type stripping with the built-in `node:test` runner — no build step and no extra dependencies.
+
+> [!TIP]
+> Run `npm run verify` before committing: it executes typecheck, lint and tests in the same order as CI.
 
 ```powershell
 npm install
@@ -191,30 +245,27 @@ npm run verify         # typecheck + lint + test
 npm run install-plugin
 ```
 
-- `npm run typecheck` — `tsc --noEmit -p tsconfig.json` over `plugin/**/*.ts`.
-- `npm run lint` — `node scripts/lint.mjs`: dependency-free static lint over `plugin/**/*.ts` and the catalogs; flags TODO/FIXME/HACK/XXX markers in comments, `debugger`, `console.log`, `@ts-ignore`/`@ts-expect-error`, empty `catch` blocks without a comment, `any` type annotations, hardcoded compose labels in `init.ts`, invalid JSON or key mismatches between `en.json` and `vi.json`, and version drift between `package.json`, `plugin/package.json` and `plugin/plugin.toml`.
-- `npm test` — `node --test tests`: suites under `tests/*.test.ts`, including unit tests for `plugin/lib/core.js` and a simulated host/server harness that loads the plugin.
-- `npm run verify` — runs typecheck, lint and tests in sequence (the same command CI runs).
-- **CI** — `.github/workflows/ci.yml` runs `npm ci` and `npm run verify` on `ubuntu-latest` with Node 26 for every push and pull request.
-- **Release rule** — a release happens when the version changes on `main`. Every push to `main` (direct commit or merged pull request) triggers `.github/workflows/release.yml`, which compares `package.json` `version` with the previous `main` commit: if unchanged, the workflow stops without releasing; if changed, it runs `npm ci && npm run verify` and creates a clean GitHub Release tagged `v<version>` (for example `v1.8.0`) on the pushed commit with the workflow `GITHUB_TOKEN` (`contents: write`, no personal token) and `gh release create --notes-file`. Release notes list the commits since the previous release (first-parent; merged PRs appear too), keep GitHub-generated PR notes when present, and end with a full changelog compare link; GitHub's automatic Source code archives stay attached. Existing release for the same version is skipped, so re-runs are safe. To release a meaningful update, bump the version together in `package.json`, `plugin/package.json`, `plugin/plugin.toml` and `package-lock.json` (patch for a small fix, minor for a feature, major for breaking changes), then commit and push to `main` or merge the PR into `main`. No tag push, no `gh` CLI and no separate changelog step are needed; pushes without a version bump and pushes to other branches do not create releases. The old `CHANGELOG.md` entries were imported into releases `v1.3.1`–`v1.7.2`; the file was removed and release notes now live in GitHub Releases.
+| Script | What it does |
+| :--- | :--- |
+| `npm run typecheck` | `tsc --noEmit -p tsconfig.json` over `plugin/**/*.ts` |
+| `npm run lint` | `node scripts/lint.mjs`: static checks for markers, debug output, `any`, empty catch, hardcoded labels, locale parity, manifest versions, README `version`/`promptVersion`, bilingual links and runtime module manifest |
+| `npm test` | `node --test tests`: unit tests for pure helpers and the simulated host/server integration harness |
+| `npm run verify` | typecheck + lint + test (the same command CI runs) |
+| `npm run install-plugin` | runs `install.ps1` to install the plugin into OpenCode Desktop |
 
-### Technical notes
+See [docs/development.md](docs/development.md) for lint details, CI, the full release workflow and technical notes.
 
-- `@opencode/plugin@2.7.0` and `@opencode/ui` are provided by OpenCode Desktop at runtime; the plugin needs no bundle and has no runtime dependencies.
-- The Kanban dialog is registered with `ctx.AddDialog({ id: "board", size: "fullscreen", radius: 12, render, onDismiss })`; the `title` passed to the host is only the accessible name ("Kanban" in both locales) — the visible header is drawn by the plugin with `ui.dialogHeader`. Because Esc/click-outside go through `onDismiss` while `Dialog.Close()` does not call `onDismiss`, the close button is drawn by the plugin (`hideClose: true` + `iconButton` calling `closeBoard()`) so `boardOpen` and the titlebar pill always stay in sync.
-- `ui.field` defaults to 280px wide; fields that need full width must pass `w: "full"` (already applied to Prompt, Title and the picker search fields).
-- `Layout.OpenProject` only runs in the window half and needs no extra capability; `server-write` is for creating sessions/prompts/interrupts. After calling `Layout.OpenProject`, Kanban closes (because `plugin.dialog` sits above the host's `dialog.remote_picker` overlay); when the native dialog finishes, the host registers the project, switches server and opens a new draft tab. The plugin snapshots the tab list (`id`, `kind`, `server`, `directory`, `active`) before opening, then in the `Tabs.Changed`/`App.RouteChanged`/`Servers.Changed` handlers looks for the new draft tab (or an existing draft tab that just changed server/directory): if it is a new tab it calls `Tabs.Close(id)` + `Tabs.Focus(previousActiveTab)`, stores the draft's `directory` as the chosen folder and calls `checkPendingPick()` **immediately** (no timer wait) to match `/api/project` and reopen Kanban; if there is no match yet it retries quickly (0.1s + 0.06s × attempt, up to 12 attempts ≈ 6 seconds). If no new draft tab is seen (in case signals arrive out of order), it falls back to matching a new project / increased `updatedAt`.
-- The model list uses `ui.virtualList` (only builds visible rows) inside `ui.listbox`; `rowKey` is stable per model/provider-group key.
-- `Toast.Show` replaces the old hand-drawn banner; `Notifications.Notify` + `App.Announce` handle system/accessibility notifications; `App.SetBadge` drives the dock/taskbar badge.
-- UI strings live in `plugin/locales/en.json` and `vi.json` (the host's `locales/<lang>.json` catalogs); `install.ps1` copies the whole `plugin/` folder including `locales/` and `lib/`. `I18n.Date(ts, "time")` formats the "Done at …" time. `vi.json` is the Vietnamese UI locale; repository docs and code comments are English.
-- `install.ps1` uses ASCII only so Windows PowerShell 5.1 reads it correctly without a BOM. It validates the source tree, stages a copy of `plugin/`, swaps it into place (keeping a backup for rollback), and removes stale files from previous installs.
-- The Home slot `home.main` sits in Home's session column (max ~720px) between the search box and the session list, so the Home card is designed as a compact list instead of a four-column board.
-- `tsconfig.json` extends `@opencode/plugin/gui-experimental/tsconfig.json` and enables `noUnusedLocals`, `noUnusedParameters`, `noFallthroughCasesInSwitch` and `noImplicitReturns`.
+> [!IMPORTANT]
+> **Release rule:** a release happens when the version changes on `main`. Bump `package.json`, `plugin/package.json`, `plugin/plugin.toml`, `package-lock.json` and both READMEs together, then commit and push to `main` (or merge the PR). Do not create tags or GitHub Releases by hand; `.github/workflows/release.yml` publishes `v<version>` when the version changes.
+
+## Contributing
+
+Contributions are welcome. See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the contributor list, contribution workflow, development conventions and credits. Agent-facing rules live in [AGENTS.md](AGENTS.md).
 
 ## Status
 
 - Version `1.9.0` (2027-01-01) — feature release. **Added:** queued cards can be moved up/down in the queue (`queueOrder`, `core.appendToQueue` / `core.moveQueuedTask`); a Settings modal in the board toolbar with **Auto-retry failed tasks** (Off / 1 / 2 / 3 retries, `prefs.autoRetryLimit`) and **Task timeout** (Off / 5 / 15 / 30 / 60 min, `prefs.timeoutMinutes`); failed tasks auto-requeue within the retry budget with a `Retrying task (N/limit)` toast and a retry count on the card; timed-out runs get `interrupt` and fail with `Timed out after N min.` so the project queue moves on. 14 new i18n keys (212 per catalog, en/vi parity), unit tests for the queue helpers and integration tests for reorder, auto-retry and timeout. Contract stays at `1.22`.
 - Version `1.8.0` (2027-01-01) — feature release. **Added:** **Clear done** action in the Done column header (inline confirmation) that removes the done/failed tasks currently shown in that column and keeps their sessions; 7 new i18n keys (198 per catalog, en/vi parity) and an integration test. Contract stays at `1.22`.
 - Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
-- Verified with `npm run verify` (typecheck + lint + tests: unit tests for `plugin/lib/core.js` and the simulated host/server harness).
+- Verified with `npm run verify` (typecheck + lint + tests: unit tests for pure helpers and the simulated host/server harness).
 - Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and later releases use clean versions `v<version>` published automatically when a push to `main` bumps the version.

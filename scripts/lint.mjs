@@ -312,14 +312,14 @@ function checkTsFile(file, src) {
     }
   }
 
-  const isInit = rel(file) === "plugin/init.ts";
+  const isRuntime = rel(file).startsWith("plugin/");
   for (let idx = 0; idx < structuralLines.length; idx++) {
     const line = idx + 1;
     const code = structuralLines[idx];
     if (/\bdebugger\b/.test(code)) report(file, line, "forbidden `debugger` statement");
     if (/console\.log\b/.test(code)) report(file, line, "forbidden console.log");
     if (HAS_ANY_PATTERNS.some((re) => re.test(code))) report(file, line, "disallowed `any` type annotation");
-    if (isInit) {
+    if (isRuntime) {
       const raw = noCommentLines[idx] ?? "";
       if (/label\s*:\s*["']Project["']/.test(raw)) {
         report(file, line, 'hardcoded UI label "Project" (use tr("compose.projectLabel"))');
@@ -483,6 +483,180 @@ function checkVersions() {
   }
 }
 
+// --------------------------- docs / manifest checks ------------------------
+
+function readTextFile(file) {
+  try {
+    return fs.readFileSync(path.join(root, file), "utf8");
+  } catch (err) {
+    report(file, 1, `cannot read file: ${err.message}`);
+    return null;
+  }
+}
+
+function stripMarkdown(value) {
+  return value.replace(/[`*_~]/g, "").trim();
+}
+
+function isVersionLabel(label, candidate) {
+  const text = stripMarkdown(candidate).toLowerCase();
+  if (label === "version") return text === "version" || text === "phiên bản";
+  return text === "prompt version" || text === "promptversion" || text === "prompt_version" || text === "prompt-version";
+}
+
+const VERSION_RE = /\d+\.\d+\.\d+/;
+
+function extractDocVersions(text, label) {
+  const found = [];
+  const lineOf = lineLocator(text);
+  const badgePath = label === "version" ? /^version-(\d+\.\d+\.\d+)(?:-[A-Za-z0-9_]+)?$/ : /^prompt(?:%20|_|-)?version-(\d+\.\d+\.\d+)(?:-[A-Za-z0-9_]+)?$/i;
+  for (const match of text.matchAll(/https?:\/\/img\.shields\.io\/badge\/[^)\s]+/g)) {
+    const rawUrl = match[0];
+    const pathPart = rawUrl.slice(rawUrl.indexOf("/badge/") + "/badge/".length).split("?")[0];
+    const badge = badgePath.exec(pathPart);
+    if (badge) found.push({ value: badge[1], line: lineOf(match.index) });
+  }
+  const lines = text.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const cleaned = stripMarkdown(line);
+    const bullet = /^\s*[-*+]\s+([^:]+):\s*(?:v)?(\d+\.\d+\.\d+)\b/.exec(cleaned);
+    if (bullet && isVersionLabel(label, bullet[1])) found.push({ value: bullet[2], line: i + 1 });
+    if (!line.trim().startsWith("|") || !line.trim().endsWith("|")) continue;
+    const cells = line.split("|").slice(1, -1).map(stripMarkdown);
+    for (let c = 0; c < cells.length - 1; c++) {
+      if (!isVersionLabel(label, cells[c])) continue;
+      const version = VERSION_RE.exec(cells[c + 1]);
+      if (version) found.push({ value: version[0], line: i + 1 });
+    }
+  }
+  return found;
+}
+
+function checkReadmes() {
+  const pkgText = readTextFile("package.json");
+  if (!pkgText) return;
+  let expected;
+  try {
+    expected = JSON.parse(pkgText).version;
+  } catch {
+    return;
+  }
+  if (!expected) return;
+  for (const file of ["README.md", "README.vi.md"]) {
+    const text = readTextFile(file);
+    if (!text) continue;
+    const lineOf = lineLocator(text);
+    for (const match of text.matchAll(/https?:\/\/img\.shields\.io\/badge\/[^)\s]+/g)) {
+      if (!/[?&]style=flat-square\b/.test(match[0])) {
+        report(file, lineOf(match.index), "shields.io badge must use ?style=flat-square");
+      }
+    }
+    for (const [label, display] of [
+      ["version", "version"],
+      ["promptVersion", "promptVersion"],
+    ]) {
+      const values = extractDocVersions(text, label);
+      if (!values.length) {
+        report(file, 1, `missing ${display} metadata (badge, bullet or table)`);
+        continue;
+      }
+      for (const item of values) {
+        if (item.value !== expected) {
+          report(file, item.line, `${display} "${item.value}" does not match package.json "${expected}"`);
+        }
+      }
+    }
+  }
+}
+
+function checkBilingualPairs() {
+  const pairs = [];
+  const docsDir = path.join(root, "docs");
+  for (const en of ["README.md", "CONTRIBUTORS.md"]) {
+    pairs.push({ en, vi: en.replace(/\.md$/, ".vi.md") });
+  }
+  if (fs.existsSync(docsDir)) {
+    const files = fs.readdirSync(docsDir).filter((name) => name.endsWith(".md")).sort();
+    const seen = new Set();
+    for (const name of files) {
+      if (name.endsWith(".vi.md")) {
+        const enName = name.replace(/\.vi\.md$/, ".md");
+        if (!seen.has(enName)) {
+          report(`docs/${name}`, 1, `missing English companion docs/${enName}`);
+        }
+        continue;
+      }
+      const vi = name.replace(/\.md$/, ".vi.md");
+      seen.add(name);
+      pairs.push({ en: `docs/${name}`, vi: `docs/${vi}` });
+    }
+  }
+  for (const pair of pairs) {
+    const enText = readTextFile(pair.en);
+    const viText = readTextFile(pair.vi);
+    const enName = path.basename(pair.en);
+    const viName = path.basename(pair.vi);
+    if (enText) {
+      const head = enText.split(/\r?\n/).slice(0, 5).join("\n");
+      const linkRe = new RegExp(`\\*\\*English\\*\\*\\s*·\\s*\\[Tiếng Việt\\]\\((?:[^)]*/)?${viName.replace(/\./g, "\\.")}\\)`);
+      if (!linkRe.test(head)) {
+        report(pair.en, 1, `missing language switcher near the top pointing to ${viName}`);
+      }
+    }
+    if (viText) {
+      const head = viText.split(/\r?\n/).slice(0, 5).join("\n");
+      const linkRe = new RegExp(`\\[English\\]\\((?:[^)]*/)?${enName.replace(/\./g, "\\.")}\\)\\s*·\\s*\\*\\*Tiếng Việt\\*\\*`);
+      if (!linkRe.test(head)) {
+        report(pair.vi, 1, `missing language switcher near the top pointing to ${enName}`);
+      }
+    }
+  }
+}
+
+function checkRuntimeFiles() {
+  const libDir = path.join(root, "plugin", "lib");
+  let libFiles = [];
+  try {
+    libFiles = fs.readdirSync(libDir).filter((name) => name.endsWith(".js")).sort();
+  } catch (err) {
+    report("plugin/lib", 1, `cannot read lib folder: ${err.message}`);
+    return;
+  }
+  const initText = readTextFile("plugin/init.ts");
+  if (initText) {
+    for (const match of initText.matchAll(/require\("\.\/lib\/([^"]+)"\)/g)) {
+      if (!fs.existsSync(path.join(libDir, match[1]))) {
+        report("plugin/init.ts", 1, `required local module lib/${match[1]} does not exist`);
+      }
+    }
+  }
+  const installText = readTextFile("install.ps1");
+  if (installText) {
+    const block = /\$required\s*=\s*@\(([\s\S]*?)\)/.exec(installText);
+    if (!block) {
+      report("install.ps1", 1, "missing $required file list");
+    } else {
+      const listed = new Set([...block[1].matchAll(/"([^"]+)"/g)].map((m) => m[1].replace(/\\/g, "/")));
+      for (const name of libFiles) {
+        if (!listed.has(`lib/${name}`)) report("install.ps1", 1, `$required is missing lib/${name}`);
+      }
+      for (const entry of listed) {
+        if (entry.startsWith("lib/") && !libFiles.includes(entry.slice(4))) {
+          report("install.ps1", 1, `$required lists missing file ${entry}`);
+        }
+      }
+    }
+  }
+  for (const file of ["README.md", "README.vi.md"]) {
+    const text = readTextFile(file);
+    if (!text) continue;
+    for (const name of libFiles) {
+      if (!text.includes(name)) report(file, 1, `project structure is missing runtime module ${name}`);
+    }
+  }
+}
+
 // ------------------------------- main --------------------------------------
 
 const pluginDir = path.join(root, "plugin");
@@ -499,6 +673,9 @@ for (const file of tsFiles) {
 }
 checkLocales();
 checkVersions();
+checkReadmes();
+checkBilingualPairs();
+checkRuntimeFiles();
 
 if (findings.length) {
   findings.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.message.localeCompare(b.message));

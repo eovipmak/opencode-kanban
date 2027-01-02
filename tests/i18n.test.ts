@@ -7,11 +7,25 @@ const path = require("node:path");
 const ROOT = path.resolve(__dirname, "..");
 const EN_PATH = path.join(ROOT, "plugin", "locales", "en.json");
 const VI_PATH = path.join(ROOT, "plugin", "locales", "vi.json");
-const INIT_PATH = path.join(ROOT, "plugin", "init.ts");
+const PLUGIN_DIR = path.join(ROOT, "plugin");
 
 const en = JSON.parse(fs.readFileSync(EN_PATH, "utf8"));
 const vi = JSON.parse(fs.readFileSync(VI_PATH, "utf8"));
-const initSource = fs.readFileSync(INIT_PATH, "utf8");
+
+function runtimeFiles(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === "locales" || entry.name === "node_modules") continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...runtimeFiles(full));
+    else if (entry.isFile() && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) out.push(full);
+  }
+  return out.sort();
+}
+
+const runtimeSources = runtimeFiles(PLUGIN_DIR).map((file) => fs.readFileSync(file, "utf8"));
+const initSource = fs.readFileSync(path.join(PLUGIN_DIR, "init.ts"), "utf8");
+const allRuntimeSource = runtimeSources.join("\n");
 
 const enKeys = Object.keys(en);
 const viKeys = Object.keys(vi);
@@ -24,12 +38,13 @@ function literalTranslationKeys(source) {
 
 /**
  * Keys the plugin passes around as data instead of calling tr("key") directly:
- * `helpKey: home ? "action.runTask" : "card.runHelp"` is later resolved with tr(quick.helpKey).
+ * `helpKey: "action.runTask"` is resolved with tr(quick.helpKey), and settings descriptors
+ * store their label/hint keys as data for the settings modal.
  */
-function helpKeyLiterals(source) {
+function dataKeyLiterals(source) {
   const keys = new Set();
   for (const line of source.split(/\r?\n/)) {
-    if (!/\bhelpKey\s*:/.test(line)) continue;
+    if (!/\b(?:helpKey|labelKey|hintKey|offKey|unitKey)\s*:/.test(line)) continue;
     for (const match of line.matchAll(/"([^"]+)"/g)) keys.add(match[1]);
   }
   return keys;
@@ -41,8 +56,8 @@ function placeholders(value) {
   return [...names].sort();
 }
 
-const literalKeys = literalTranslationKeys(initSource);
-const helpKeys = helpKeyLiterals(initSource);
+const literalKeys = literalTranslationKeys(allRuntimeSource);
+const helpKeys = dataKeyLiterals(allRuntimeSource);
 const referenced = new Set([...literalKeys, ...helpKeys]);
 
 function isPluralVariant(key) {
@@ -79,7 +94,7 @@ test("placeholder sets match between en and vi for every key", () => {
   assert.deepEqual(mismatches, [], "placeholder mismatch between en and vi");
 });
 
-test("every literal tr()/t() key in plugin/init.ts exists in both catalogs", () => {
+test("every literal tr()/t() key in the plugin runtime exists in both catalogs", () => {
   assert.ok(literalKeys.size > 50, `expected many literal keys, found ${literalKeys.size}`);
   // columnDefs / serverStateLabel use the `t` callback with literal keys, the scan must catch them
   assert.equal(literalKeys.has("column.todo"), true);
@@ -93,14 +108,14 @@ test("every literal tr()/t() key in plugin/init.ts exists in both catalogs", () 
   assert.deepEqual(missingVi, [], "literal keys missing from vi.json");
 });
 
-test("helpKey string literals resolved via tr(quick.helpKey) exist in both catalogs", () => {
+test("dynamic key literals (helpKey/settings) exist in both catalogs", () => {
   // quickTaskAction builds the key dynamically: tr(quick.helpKey)
-  assert.ok(initSource.includes("tr(quick.helpKey)"), "expected dynamic tr(quick.helpKey) usage");
-  assert.ok(helpKeys.size >= 8, `expected at least 8 helpKey literals, found ${helpKeys.size}`);
+  assert.ok(allRuntimeSource.includes("tr(quick.helpKey)"), "expected dynamic tr(quick.helpKey) usage");
+  assert.ok(helpKeys.size >= 8, `expected at least 8 data key literals, found ${helpKeys.size}`);
   const missingEn = [...helpKeys].filter((key) => !Object.prototype.hasOwnProperty.call(en, key)).sort();
   const missingVi = [...helpKeys].filter((key) => !Object.prototype.hasOwnProperty.call(vi, key)).sort();
-  assert.deepEqual(missingEn, [], "helpKey literals missing from en.json");
-  assert.deepEqual(missingVi, [], "helpKey literals missing from vi.json");
+  assert.deepEqual(missingEn, [], "data key literals missing from en.json");
+  assert.deepEqual(missingVi, [], "data key literals missing from vi.json");
 });
 
 test("no catalog key is unreferenced (plural variants counted via their base key)", () => {
@@ -113,7 +128,7 @@ test("no catalog key is unreferenced (plural variants counted via their base key
     }
     unreferenced.push(key);
   }
-  assert.deepEqual(unreferenced, [], "catalog keys that plugin/init.ts never references");
+  assert.deepEqual(unreferenced, [], "catalog keys that the plugin runtime never references");
 });
 
 test("every plural .one/.other variant has a referenced base key", () => {
@@ -139,7 +154,7 @@ test("new compose field labels exist with expected values in both catalogs", () 
   for (const [key, value] of Object.entries(expected)) {
     assert.equal(en[key], value, `en.${key}`);
     assert.equal(vi[key], value, `vi.${key}`);
-    assert.equal(literalKeys.has(key), true, `${key} should be referenced by plugin/init.ts`);
+    assert.equal(literalKeys.has(key), true, `${key} should be referenced by the plugin runtime`);
   }
 });
 
