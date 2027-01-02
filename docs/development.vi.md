@@ -1,6 +1,6 @@
-[English](development.md) · **Tiếng Việt**
-
 # Phát triển
+
+[English](development.md) · **Tiếng Việt**
 
 Yêu cầu môi trường và quy trình đóng góp cho plugin OpenCode Kanban. Xem [CONTRIBUTORS.vi.md](../CONTRIBUTORS.vi.md) cho danh sách contributor và credits, [architecture.vi.md](architecture.vi.md) cho thiết kế runtime và [README.vi.md](../README.vi.md) cho tổng quan plugin.
 

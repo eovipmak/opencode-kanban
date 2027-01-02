@@ -1,31 +1,31 @@
-[English](README.md) · **Tiếng Việt**
-
 # OpenCode Kanban Plugin
 
-[![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.1-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![GUI contract](https://img.shields.io/badge/contract-1.22-brightgreen?style=flat-square)](docs/architecture.vi.md#host-contract)
-[![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)](plugin/plugin.toml)
-[![Node](https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square)](https://nodejs.org/)
-[![Locales](https://img.shields.io/badge/locales-en%20%7C%20vi-blueviolet?style=flat-square)](plugin/locales/vi.json)
+[English](README.md) · **Tiếng Việt**
 
 Plugin giao diện cho **OpenCode Desktop V2**: bổ sung một **dialog Kanban cố định** (mở toàn màn hình bên trong cửa sổ OpenCode, không phải cửa sổ phụ nổi) và một **thẻ Kanban gọn trên trang Home** để tạo và chạy task theo **project** (máy này hoặc một SSH server khác), **model**, **effort (variant)** và **prompt**.
 
-| Trường | Giá trị |
-| :--- | :---: |
-| Plugin id | `opencode-kanban` |
-| Version | `1.9.1` |
-| Prompt version | `1.9.1` |
-| GUI contract | `1.22` (OpenCode Desktop 2.7.x) |
-| Capability | chỉ `server-write` |
-| Runtime | entry TypeScript + module cục bộ CommonJS thuần, không cần bước build |
-| UI locales | `en`, `vi` (212 key mỗi catalog, parity) |
+![Phiên bản](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)
+![Phiên bản prompt](https://img.shields.io/badge/promptVersion-1.9.1-8b5cf6?style=flat-square)
+![Hợp đồng GUI](https://img.shields.io/badge/GUI%20contract-1.22-0ea5e9?style=flat-square)
+![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)
+![Node](https://img.shields.io/badge/node-%E2%89%A522.18-339933?style=flat-square)
+![Ngôn ngữ](https://img.shields.io/badge/locales-en%20%7C%20vi-10b981?style=flat-square)
 
 > [!IMPORTANT]
 > Plugin chỉ yêu cầu capability `server-write` (tạo session, gửi prompt, dừng session). Capability `windows` không còn được dùng.
 
 > [!NOTE]
 > Tài liệu repo và comment code viết bằng tiếng Anh; mỗi tài liệu có bản tiếng Việt đi kèm (`README.vi.md`, `docs/*.vi.md`, `CONTRIBUTORS.vi.md`). `plugin/locales/vi.json` vẫn là locale giao diện tiếng Việt (bản địa hóa sản phẩm).
+
+| Trường | Giá trị |
+| :--- | :--- |
+| **Plugin id** | `opencode-kanban` |
+| **Version** | `1.9.1` |
+| **Prompt version** | `1.9.1` |
+| **GUI contract** | `1.22` (OpenCode Desktop 2.7.x) |
+| **Capability** | chỉ `server-write` |
+| **Runtime** | entry TypeScript + module cục bộ CommonJS thuần, không cần bước build |
+| **UI locales** | `en`, `vi` (212 key mỗi catalog, parity) |
 
 ## Giao diện theo design system của OpenCode
 
@@ -209,10 +209,10 @@ opencode-kanban-plugin/
 
 ## Kiến trúc
 
-`plugin/init.ts` là entry window CommonJS (`plugin.defineWindow`, `require("@opencode/plugin")`, `require("@opencode/ui")`). File giữ state, điều phối và wiring với host; helper thuần, HTTP/session API, cache catalog, xử lý chọn project gốc của host và UI builder nằm trong các module CommonJS thuần có vai trò rõ ràng dưới `plugin/lib/` để host nạp bằng `require("./lib/...")`. Xem đầy đủ tại [docs/architecture.vi.md](docs/architecture.vi.md).
+`plugin/init.ts` là entry window CommonJS (`plugin.defineWindow`, `require("@opencode/plugin")`, `require("@opencode/ui")`). File giữ state, điều phối và wiring với host; helper thuần, HTTP/session API, cache catalog, xử lý chọn project gốc của host và UI builder nằm trong các module CommonJS thuần có vai trò rõ ràng dưới `plugin/lib/` để host nạp bằng `require("./lib/...")`. Xem đầy đủ tại [docs/architecture.vi.md](docs/architecture.vi.md) ([English](docs/architecture.md)).
 
 <details>
-<summary>Tham chiếu host API và service</summary>
+<summary><strong>Tham chiếu host API và service</strong></summary>
 
 | Nhóm | Host API / service |
 | :--- | :--- |
@@ -253,20 +253,28 @@ npm run install-plugin
 | `npm run verify` | typecheck + lint + test (đúng lệnh CI chạy) |
 | `npm run install-plugin` | chạy `install.ps1` để cài plugin vào OpenCode Desktop |
 
-Xem chi tiết lint, CI, quy trình release đầy đủ và ghi chú kỹ thuật tại [docs/development.vi.md](docs/development.vi.md).
+Xem chi tiết lint, CI, quy trình release đầy đủ và ghi chú kỹ thuật tại [docs/development.vi.md](docs/development.vi.md) ([English](docs/development.md)).
 
 > [!IMPORTANT]
 > **Quy tắc release:** release xảy ra khi version thay đổi trên `main`. Tăng đồng bộ `package.json`, `plugin/package.json`, `plugin/plugin.toml`, `package-lock.json` và cả hai README, sau đó commit và push lên `main` (hoặc merge PR). Không tự tạo tag hay GitHub Release; `.github/workflows/release.yml` sẽ phát hành `v<version>` khi version thay đổi.
 
 ## Đóng góp
 
-Mọi đóng góp đều được chào đón. Xem [CONTRIBUTORS.vi.md](CONTRIBUTORS.vi.md) để biết danh sách contributor, quy trình đóng góp, quy ước phát triển và credits. Quy ước dành cho agent nằm trong [AGENTS.md](AGENTS.md).
+Mọi đóng góp đều được chào đón. Xem [CONTRIBUTORS.vi.md](CONTRIBUTORS.vi.md) ([English](CONTRIBUTORS.md)) để biết danh sách contributor, quy trình đóng góp, quy ước phát triển và credits. Quy ước dành cho agent nằm trong [AGENTS.md](AGENTS.md).
 
 ## Trạng thái
 
-- Version `1.9.1` (2027-01-02) — bản bảo trì. **Thay đổi:** runtime được tách thành các module CommonJS thuần có vai trò rõ ràng dưới `plugin/lib/` (paths, text, models, tasks/queue lock, schema, settings, prefs, format, HTTP/session/catalog API, cache catalog, native project picker và UI builder) trong khi `plugin/init.ts` giữ state, điều phối luồng chính, contribution và wiring; helper dùng chung cho settings/prefs/format/HTTP/UI giúp giảm lặp code; cập nhật `$required` trong `install.ps1`, cả hai README, `scripts/lint.mjs` và phạm vi quét của test i18n theo bố cục runtime mới. **Tài liệu:** thêm README, tài liệu kiến trúc và phát triển song ngữ Anh/Việt cùng `CONTRIBUTORS.md`/`CONTRIBUTORS.vi.md`, cập nhật quy ước trong `AGENTS.md`; lint giờ kiểm tra metadata `version`/`promptVersion` trong README, link tài liệu song ngữ và runtime module manifest. **Test:** thêm unit test cho các module helper mới tách. Không thay đổi hành vi người dùng; contract giữ nguyên `1.22`.
+Phiên bản hiện tại: `1.9.1` — bản bảo trì. Runtime được tách thành các module CommonJS thuần có vai trò rõ ràng dưới `plugin/lib/` trong khi `plugin/init.ts` giữ state, điều phối luồng chính, contribution và wiring; bổ sung tài liệu song ngữ, tài liệu contributor, kiểm tra lint và test cho helper. Không thay đổi hành vi người dùng; contract giữ nguyên `1.22`.
+
+Đã kiểm chứng bằng `npm run verify` (typecheck + lint + test: unit test helper thuần và harness giả lập host/server).
+
+<details>
+<summary><strong>Lịch sử release</strong></summary>
+
 - Version `1.9.0` (2027-01-01) — feature release. **Thêm:** card trong queue có thể di chuyển lên/xuống (`queueOrder`, `core.appendToQueue` / `core.moveQueuedTask`); Settings modal trên toolbar board với **Auto-retry failed tasks** (Off / 1 / 2 / 3 lần thử, `prefs.autoRetryLimit`) và **Task timeout** (Off / 5 / 15 / 30 / 60 phút, `prefs.timeoutMinutes`); task failed tự xếp hàng lại trong giới hạn retry với toast `Retrying task (N/limit)` và số lần retry trên card; lần chạy quá hạn nhận `interrupt` và fail với `Timed out after N min.` để queue của project tiến tiếp. Thêm 14 key i18n (212 mỗi catalog, parity en/vi), unit test cho helper queue và integration test cho đổi thứ tự, auto-retry và timeout. Contract giữ nguyên `1.22`.
 - Version `1.8.0` (2027-01-01) — feature release. **Thêm:** hành động **Clear done** ở header cột Done (xác nhận ngay trên cột) xóa các task done/failed đang hiển thị ở cột đó và giữ session của chúng; thêm 7 key i18n (198 mỗi catalog, parity en/vi) và một integration test. Contract giữ nguyên `1.22`.
 - Version `1.7.2` (2027-01-01) — bản dọn tech-debt. **Sửa:** chọn project trong overlay giờ đóng modal (`chooseProject` xóa `modal`), và mở compose (mới/sửa) đóng mọi modal đang mở. **Thay đổi:** helper thuần chuyển sang `plugin/lib/core.js` (nạp bằng `require("./lib/core.js")`; runtime cần `lib/` cạnh `init.ts`), chuẩn hóa đường dẫn thống nhất cho so khớp picker và khóa queue, một tín hiệu `bump()`/`changed.Version()` duy nhất, gộp các load project/model đang chạy kèm generation guard, guard `disposed` và log bằng `console.warn` trên nhánh lỗi, thống nhất `quickTaskAction`/`queueTask`, và nhãn compose + alias tìm kiếm server local chuyển vào i18n (191 key mỗi catalog, parity en/vi). **Tooling:** `install.ps1` sao chép toàn bộ `plugin/` và xóa file cũ; thêm `scripts/lint.mjs`, `tests/` (`node --test`) và GitHub Actions CI; `tsconfig.json` strict hơn. Contract giữ nguyên `1.22`.
-- Đã kiểm chứng bằng `npm run verify` (typecheck + lint + test: unit test helper thuần và harness giả lập host/server).
-- Toàn bộ lịch sử nằm ở [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` được nhập từ `CHANGELOG.md` đã xóa, các release sau dùng version sạch `v<version>` được phát hành tự động khi push lên `main` làm tăng version.
+
+</details>
+
+Toàn bộ lịch sử nằm ở [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` được nhập từ `CHANGELOG.md` đã xóa, các release sau dùng version sạch `v<version>` được phát hành tự động khi push lên `main` làm tăng version.

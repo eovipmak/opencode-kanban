@@ -1,6 +1,6 @@
-[English](architecture.md) · **Tiếng Việt**
-
 # Kiến trúc
+
+[English](architecture.md) · **Tiếng Việt**
 
 Tài liệu này mô tả kiến trúc runtime, hợp đồng host, luồng dữ liệu và ranh giới module của plugin OpenCode Kanban. Xem [README.vi.md](../README.vi.md) cho hướng dẫn tính năng và [development.vi.md](development.vi.md) cho tooling và quy tắc release.
 

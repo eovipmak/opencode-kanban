@@ -1,6 +1,6 @@
-**English** · [Tiếng Việt](development.vi.md)
-
 # Development
+
+**English** · [Tiếng Việt](development.vi.md)
 
 Requirements and workflows for contributing to the OpenCode Kanban plugin. See [CONTRIBUTORS.md](../CONTRIBUTORS.md) for people and credits, [architecture.md](architecture.md) for runtime design and [README.md](../README.md) for the plugin overview.
 

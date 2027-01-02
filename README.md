@@ -1,31 +1,31 @@
-**English** · [Tiếng Việt](README.vi.md)
-
 # OpenCode Kanban Plugin
 
-[![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.1-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![GUI contract](https://img.shields.io/badge/contract-1.22-brightgreen?style=flat-square)](docs/architecture.md#host-contract)
-[![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)](plugin/plugin.toml)
-[![Node](https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square)](https://nodejs.org/)
-[![Locales](https://img.shields.io/badge/locales-en%20%7C%20vi-blueviolet?style=flat-square)](plugin/locales/en.json)
+**English** · [Tiếng Việt](README.vi.md)
 
 A GUI plugin for **OpenCode Desktop V2**: it adds a **fixed Kanban dialog** (opens fullscreen inside the OpenCode window, not a free-floating secondary window) and a compact **Kanban card on the Home page** for creating and running tasks by **project** (this machine or another SSH server), **model**, **effort (variant)** and **prompt**.
 
-| Field | Value |
-| :--- | :---: |
-| Plugin id | `opencode-kanban` |
-| Version | `1.9.1` |
-| Prompt version | `1.9.1` |
-| GUI contract | `1.22` (OpenCode Desktop 2.7.x) |
-| Capability | `server-write` only |
-| Runtime | TypeScript entry + plain CommonJS local modules, no build step |
-| UI locales | `en`, `vi` (212 keys per catalog, parity) |
+![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)
+![Prompt version](https://img.shields.io/badge/promptVersion-1.9.1-8b5cf6?style=flat-square)
+![GUI contract](https://img.shields.io/badge/GUI%20contract-1.22-0ea5e9?style=flat-square)
+![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)
+![Node](https://img.shields.io/badge/node-%E2%89%A522.18-339933?style=flat-square)
+![Locales](https://img.shields.io/badge/locales-en%20%7C%20vi-10b981?style=flat-square)
 
 > [!IMPORTANT]
 > The plugin only requires the `server-write` capability (create sessions, send prompts, stop sessions). The `windows` capability is no longer used.
 
 > [!NOTE]
 > Repository documentation and code comments are in English; each document has a Vietnamese companion (`README.vi.md`, `docs/*.vi.md`, `CONTRIBUTORS.vi.md`). `plugin/locales/vi.json` remains the Vietnamese UI locale (product localization).
+
+| Field | Value |
+| :--- | :--- |
+| **Plugin id** | `opencode-kanban` |
+| **Version** | `1.9.1` |
+| **Prompt version** | `1.9.1` |
+| **GUI contract** | `1.22` (OpenCode Desktop 2.7.x) |
+| **Capability** | `server-write` only |
+| **Runtime** | TypeScript entry + plain CommonJS local modules, no build step |
+| **UI locales** | `en`, `vi` (212 keys per catalog, parity) |
 
 ## UI following OpenCode's design system
 
@@ -209,10 +209,10 @@ opencode-kanban-plugin/
 
 ## Architecture
 
-`plugin/init.ts` is the CommonJS window entry (`plugin.defineWindow`, `require("@opencode/plugin")`, `require("@opencode/ui")`). It keeps state, orchestration and host wiring; pure helpers, HTTP/session APIs, catalog caching, native project picking and UI builders live in focused plain CommonJS modules under `plugin/lib/` so the host can load them with relative `require("./lib/...")` calls. See [docs/architecture.md](docs/architecture.md) for the full architecture reference.
+`plugin/init.ts` is the CommonJS window entry (`plugin.defineWindow`, `require("@opencode/plugin")`, `require("@opencode/ui")`). It keeps state, orchestration and host wiring; pure helpers, HTTP/session APIs, catalog caching, native project picking and UI builders live in focused plain CommonJS modules under `plugin/lib/` so the host can load them with relative `require("./lib/...")` calls. See [docs/architecture.md](docs/architecture.md) ([Tiếng Việt](docs/architecture.vi.md)) for the full architecture reference.
 
 <details>
-<summary>Host APIs and services reference</summary>
+<summary><strong>Host APIs and services reference</strong></summary>
 
 | Area | Host APIs / services |
 | :--- | :--- |
@@ -253,20 +253,28 @@ npm run install-plugin
 | `npm run verify` | typecheck + lint + test (the same command CI runs) |
 | `npm run install-plugin` | runs `install.ps1` to install the plugin into OpenCode Desktop |
 
-See [docs/development.md](docs/development.md) for lint details, CI, the full release workflow and technical notes.
+See [docs/development.md](docs/development.md) ([Tiếng Việt](docs/development.vi.md)) for lint details, CI, the full release workflow and technical notes.
 
 > [!IMPORTANT]
 > **Release rule:** a release happens when the version changes on `main`. Bump `package.json`, `plugin/package.json`, `plugin/plugin.toml`, `package-lock.json` and both READMEs together, then commit and push to `main` (or merge the PR). Do not create tags or GitHub Releases by hand; `.github/workflows/release.yml` publishes `v<version>` when the version changes.
 
 ## Contributing
 
-Contributions are welcome. See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the contributor list, contribution workflow, development conventions and credits. Agent-facing rules live in [AGENTS.md](AGENTS.md).
+Contributions are welcome. See [CONTRIBUTORS.md](CONTRIBUTORS.md) ([Tiếng Việt](CONTRIBUTORS.vi.md)) for the contributor list, contribution workflow, development conventions and credits. Agent-facing rules live in [AGENTS.md](AGENTS.md).
 
 ## Status
 
-- Version `1.9.1` (2027-01-02) — maintenance release. **Changed:** the runtime was split into focused plain CommonJS modules under `plugin/lib/` (paths, text, models, tasks/queue lock, schema, settings, prefs, format, HTTP/session/catalog APIs, catalog cache, native project picker and UI builders) while `plugin/init.ts` keeps state, main flow orchestration, contributions and wiring; shared settings/prefs/format/HTTP/UI helpers reduce duplication; `install.ps1` `$required`, both READMEs, `scripts/lint.mjs` and the i18n test scan were updated for the new runtime layout. **Docs:** bilingual English/Vietnamese README, architecture and development docs plus `CONTRIBUTORS.md`/`CONTRIBUTORS.vi.md`, and updated `AGENTS.md` rules; lint now checks README `version`/`promptVersion` metadata, bilingual doc links and the runtime module manifest. **Tests:** added unit tests for the extracted helper modules. No user-facing behavior change; contract stays at `1.22`.
+Current version: `1.9.1` — maintenance release. The runtime was split into focused plain CommonJS modules under `plugin/lib/` while `plugin/init.ts` keeps state, main flow orchestration, contributions and wiring; bilingual docs, contributor docs, lint checks and helper tests were added. No user-facing behavior change; contract stays at `1.22`.
+
+Verified with `npm run verify` (typecheck + lint + tests: unit tests for pure helpers and the simulated host/server harness).
+
+<details>
+<summary><strong>Release history</strong></summary>
+
 - Version `1.9.0` (2027-01-01) — feature release. **Added:** queued cards can be moved up/down in the queue (`queueOrder`, `core.appendToQueue` / `core.moveQueuedTask`); a Settings modal in the board toolbar with **Auto-retry failed tasks** (Off / 1 / 2 / 3 retries, `prefs.autoRetryLimit`) and **Task timeout** (Off / 5 / 15 / 30 / 60 min, `prefs.timeoutMinutes`); failed tasks auto-requeue within the retry budget with a `Retrying task (N/limit)` toast and a retry count on the card; timed-out runs get `interrupt` and fail with `Timed out after N min.` so the project queue moves on. 14 new i18n keys (212 per catalog, en/vi parity), unit tests for the queue helpers and integration tests for reorder, auto-retry and timeout. Contract stays at `1.22`.
 - Version `1.8.0` (2027-01-01) — feature release. **Added:** **Clear done** action in the Done column header (inline confirmation) that removes the done/failed tasks currently shown in that column and keeps their sessions; 7 new i18n keys (198 per catalog, en/vi parity) and an integration test. Contract stays at `1.22`.
 - Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.
-- Verified with `npm run verify` (typecheck + lint + tests: unit tests for pure helpers and the simulated host/server harness).
-- Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and later releases use clean versions `v<version>` published automatically when a push to `main` bumps the version.
+
+</details>
+
+Full history is in [GitHub Releases](https://github.com/eovipmak/opencode-kanban/releases): `v1.3.1`–`v1.7.2` were imported from the removed `CHANGELOG.md`, and later releases use clean versions `v<version>` published automatically when a push to `main` bumps the version.

@@ -1,6 +1,6 @@
-**English** · [Tiếng Việt](architecture.vi.md)
-
 # Architecture
+
+**English** · [Tiếng Việt](architecture.vi.md)
 
 This document describes the runtime architecture, host contracts, data flow and module boundaries of the OpenCode Kanban plugin. See [README.md](../README.md) for the user-facing feature guide and [development.md](development.md) for tooling and release rules.
 
