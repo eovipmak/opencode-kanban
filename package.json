@@ -1,6 +1,6 @@
 {
   "name": "opencode-kanban-plugin-dev",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": true,
   "description": "Dev tooling (typecheck, lint, tests) for the opencode-kanban OpenCode Desktop plugin.",
   "engines": {

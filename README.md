@@ -2,8 +2,8 @@
 
 # OpenCode Kanban Plugin
 
-[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.0-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.1-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
 [![GUI contract](https://img.shields.io/badge/contract-1.22-brightgreen?style=flat-square)](docs/architecture.md#host-contract)
 [![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)](plugin/plugin.toml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square)](https://nodejs.org/)
@@ -14,8 +14,8 @@ A GUI plugin for **OpenCode Desktop V2**: it adds a **fixed Kanban dialog** (ope
 | Field | Value |
 | :--- | :---: |
 | Plugin id | `opencode-kanban` |
-| Version | `1.9.0` |
-| Prompt version | `1.9.0` |
+| Version | `1.9.1` |
+| Prompt version | `1.9.1` |
 | GUI contract | `1.22` (OpenCode Desktop 2.7.x) |
 | Capability | `server-write` only |
 | Runtime | TypeScript entry + plain CommonJS local modules, no build step |
@@ -264,6 +264,7 @@ Contributions are welcome. See [CONTRIBUTORS.md](CONTRIBUTORS.md) for the contri
 
 ## Status
 
+- Version `1.9.1` (2027-01-02) — maintenance release. **Changed:** the runtime was split into focused plain CommonJS modules under `plugin/lib/` (paths, text, models, tasks/queue lock, schema, settings, prefs, format, HTTP/session/catalog APIs, catalog cache, native project picker and UI builders) while `plugin/init.ts` keeps state, main flow orchestration, contributions and wiring; shared settings/prefs/format/HTTP/UI helpers reduce duplication; `install.ps1` `$required`, both READMEs, `scripts/lint.mjs` and the i18n test scan were updated for the new runtime layout. **Docs:** bilingual English/Vietnamese README, architecture and development docs plus `CONTRIBUTORS.md`/`CONTRIBUTORS.vi.md`, and updated `AGENTS.md` rules; lint now checks README `version`/`promptVersion` metadata, bilingual doc links and the runtime module manifest. **Tests:** added unit tests for the extracted helper modules. No user-facing behavior change; contract stays at `1.22`.
 - Version `1.9.0` (2027-01-01) — feature release. **Added:** queued cards can be moved up/down in the queue (`queueOrder`, `core.appendToQueue` / `core.moveQueuedTask`); a Settings modal in the board toolbar with **Auto-retry failed tasks** (Off / 1 / 2 / 3 retries, `prefs.autoRetryLimit`) and **Task timeout** (Off / 5 / 15 / 30 / 60 min, `prefs.timeoutMinutes`); failed tasks auto-requeue within the retry budget with a `Retrying task (N/limit)` toast and a retry count on the card; timed-out runs get `interrupt` and fail with `Timed out after N min.` so the project queue moves on. 14 new i18n keys (212 per catalog, en/vi parity), unit tests for the queue helpers and integration tests for reorder, auto-retry and timeout. Contract stays at `1.22`.
 - Version `1.8.0` (2027-01-01) — feature release. **Added:** **Clear done** action in the Done column header (inline confirmation) that removes the done/failed tasks currently shown in that column and keeps their sessions; 7 new i18n keys (198 per catalog, en/vi parity) and an integration test. Contract stays at `1.22`.
 - Version `1.7.2` (2027-01-01) — tech-debt cleanup release. **Fixed:** picking a project in the overlay now closes the modal (`chooseProject` clears `modal`), and opening compose (new/edit) clears any open modal. **Changed:** pure helpers moved to `plugin/lib/core.js` (loaded via `require("./lib/core.js")`; the runtime now needs `lib/` beside `init.ts`), unified path normalization for picker matching and queue overlap, a single `bump()`/`changed.Version()` signal, coalesced in-flight project/model loads with generation guards, `disposed` guards and `console.warn` logging on failure paths, unified `quickTaskAction`/`queueTask`, and compose labels + local-server search aliases moved into i18n (191 keys per catalog, en/vi parity). **Tooling:** `install.ps1` copies the whole `plugin/` folder dynamically and removes stale files; `scripts/lint.mjs`, `tests/` (`node --test`) and GitHub Actions CI added; `tsconfig.json` stricter. Contract stays at `1.22`.

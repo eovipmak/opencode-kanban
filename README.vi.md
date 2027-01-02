@@ -2,8 +2,8 @@
 
 # OpenCode Kanban Plugin
 
-[![Version](https://img.shields.io/badge/version-1.9.0-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
-[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.0-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![Version](https://img.shields.io/badge/version-1.9.1-blue?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
+[![Prompt version](https://img.shields.io/badge/promptVersion-1.9.1-purple?style=flat-square)](https://github.com/eovipmak/opencode-kanban/releases)
 [![GUI contract](https://img.shields.io/badge/contract-1.22-brightgreen?style=flat-square)](docs/architecture.vi.md#host-contract)
 [![Capability](https://img.shields.io/badge/capability-server--write-orange?style=flat-square)](plugin/plugin.toml)
 [![Node](https://img.shields.io/badge/node-%3E%3D22.18-5FA04E?style=flat-square)](https://nodejs.org/)
@@ -14,8 +14,8 @@ Plugin giao diện cho **OpenCode Desktop V2**: bổ sung một **dialog Kanban 
 | Trường | Giá trị |
 | :--- | :---: |
 | Plugin id | `opencode-kanban` |
-| Version | `1.9.0` |
-| Prompt version | `1.9.0` |
+| Version | `1.9.1` |
+| Prompt version | `1.9.1` |
 | GUI contract | `1.22` (OpenCode Desktop 2.7.x) |
 | Capability | chỉ `server-write` |
 | Runtime | entry TypeScript + module cục bộ CommonJS thuần, không cần bước build |
@@ -264,6 +264,7 @@ Mọi đóng góp đều được chào đón. Xem [CONTRIBUTORS.vi.md](CONTRIBU
 
 ## Trạng thái
 
+- Version `1.9.1` (2027-01-02) — bản bảo trì. **Thay đổi:** runtime được tách thành các module CommonJS thuần có vai trò rõ ràng dưới `plugin/lib/` (paths, text, models, tasks/queue lock, schema, settings, prefs, format, HTTP/session/catalog API, cache catalog, native project picker và UI builder) trong khi `plugin/init.ts` giữ state, điều phối luồng chính, contribution và wiring; helper dùng chung cho settings/prefs/format/HTTP/UI giúp giảm lặp code; cập nhật `$required` trong `install.ps1`, cả hai README, `scripts/lint.mjs` và phạm vi quét của test i18n theo bố cục runtime mới. **Tài liệu:** thêm README, tài liệu kiến trúc và phát triển song ngữ Anh/Việt cùng `CONTRIBUTORS.md`/`CONTRIBUTORS.vi.md`, cập nhật quy ước trong `AGENTS.md`; lint giờ kiểm tra metadata `version`/`promptVersion` trong README, link tài liệu song ngữ và runtime module manifest. **Test:** thêm unit test cho các module helper mới tách. Không thay đổi hành vi người dùng; contract giữ nguyên `1.22`.
 - Version `1.9.0` (2027-01-01) — feature release. **Thêm:** card trong queue có thể di chuyển lên/xuống (`queueOrder`, `core.appendToQueue` / `core.moveQueuedTask`); Settings modal trên toolbar board với **Auto-retry failed tasks** (Off / 1 / 2 / 3 lần thử, `prefs.autoRetryLimit`) và **Task timeout** (Off / 5 / 15 / 30 / 60 phút, `prefs.timeoutMinutes`); task failed tự xếp hàng lại trong giới hạn retry với toast `Retrying task (N/limit)` và số lần retry trên card; lần chạy quá hạn nhận `interrupt` và fail với `Timed out after N min.` để queue của project tiến tiếp. Thêm 14 key i18n (212 mỗi catalog, parity en/vi), unit test cho helper queue và integration test cho đổi thứ tự, auto-retry và timeout. Contract giữ nguyên `1.22`.
 - Version `1.8.0` (2027-01-01) — feature release. **Thêm:** hành động **Clear done** ở header cột Done (xác nhận ngay trên cột) xóa các task done/failed đang hiển thị ở cột đó và giữ session của chúng; thêm 7 key i18n (198 mỗi catalog, parity en/vi) và một integration test. Contract giữ nguyên `1.22`.
 - Version `1.7.2` (2027-01-01) — bản dọn tech-debt. **Sửa:** chọn project trong overlay giờ đóng modal (`chooseProject` xóa `modal`), và mở compose (mới/sửa) đóng mọi modal đang mở. **Thay đổi:** helper thuần chuyển sang `plugin/lib/core.js` (nạp bằng `require("./lib/core.js")`; runtime cần `lib/` cạnh `init.ts`), chuẩn hóa đường dẫn thống nhất cho so khớp picker và khóa queue, một tín hiệu `bump()`/`changed.Version()` duy nhất, gộp các load project/model đang chạy kèm generation guard, guard `disposed` và log bằng `console.warn` trên nhánh lỗi, thống nhất `quickTaskAction`/`queueTask`, và nhãn compose + alias tìm kiếm server local chuyển vào i18n (191 key mỗi catalog, parity en/vi). **Tooling:** `install.ps1` sao chép toàn bộ `plugin/` và xóa file cũ; thêm `scripts/lint.mjs`, `tests/` (`node --test`) và GitHub Actions CI; `tsconfig.json` strict hơn. Contract giữ nguyên `1.22`.
